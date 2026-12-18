@@ -68,6 +68,18 @@ static std::string resolve_symbolic_links(std::string path) {
     return path;
 }
 
+bool vfs_read_link(const std::string& name, std::string& target) {
+    const auto key = link_key(name);
+    std::lock_guard lock(links_mutex);
+    if (auto it = g_symlinks.find(key); it != g_symlinks.end()) target = it->second;
+    else if (key == "d:") target = "/Device/CdRom0";
+    else if (key == "c:") target = "/Device/Harddisk0/Partition2";
+    else if (key == "e:") target = "/Device/Harddisk0/Partition1";
+    else return false;
+    std::replace(target.begin(), target.end(), '/', '\\');
+    return true;
+}
+
 void vfs_init() {
     fs::create_directories(g_host_root / "E" / "UDATA");
     fs::create_directories(g_host_root / "E" / "TDATA");

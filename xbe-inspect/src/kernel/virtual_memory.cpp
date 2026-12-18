@@ -15,6 +15,8 @@ constexpr NTSTATUS invalid = static_cast<NTSTATUS>(0xC000000D);
 constexpr NTSTATUS conflict = static_cast<NTSTATUS>(0xC0000018);
 constexpr NTSTATUS no_memory = static_cast<NTSTATUS>(0xC0000017);
 std::mutex vm_mutex;
+constexpr uint32_t total_pages = 64 * 1024 * 1024 / 4096;
+uint32_t image_pages = 0;
 std::map<uintptr_t, size_t> reservations;
 std::map<uintptr_t, uint32_t> initial_protection;
 std::map<uintptr_t, uint32_t> committed_pages;
@@ -50,6 +52,16 @@ extern "C" NTSTATUS __attribute__((stdcall)) xbox_NtAllocateVirtualMemory(
     const int access = !(type & commit) || (protection & 1) ? PROT_NONE :
         (protection & 2) ? PROT_READ : PROT_READ | PROT_WRITE;
     std::lock_guard lock(vm_mutex);
+    if (type & commit) {
+        size_t added = length / 4096;
+        if (*base && !(type & reserve)) {
+            if (!reserved(start, length)) return conflict;
+            for (auto it = committed_pages.lower_bound(start);
+                 it != committed_pages.end() && it->first < start + length; ++it) --added;
+        }
+        if (added && added + committed_pages.size() + image_pages +
+            contiguous_pages() + pool_pages() > total_pages) return no_memory;
+    }
     if (!*base || (type & reserve)) {
         int flags = MAP_PRIVATE | MAP_ANONYMOUS;
         if (*base) flags |= MAP_FIXED_NOREPLACE;
@@ -127,6 +139,31 @@ extern "C" int32_t STD xbox_NtQueryVirtualMemory(void* address, MemoryInfo* info
     }
     *info = {start, base, initial_protection.at(base), end - start,
              active ? commit : reserve, protection, 0x20000};
+    return 0;
+}
+
+
+void set_image_bytes(uint32_t bytes) {
+    std::lock_guard lock(vm_mutex);
+    image_pages = bytes / 4096 + (bytes % 4096 != 0);
+}
+
+extern "C" int32_t STD xbox_MmQueryStatistics(uint32_t* out) {
+    record_kernel_call(181);
+    if (!out || out[0] != 36) return invalid;
+    std::lock_guard lock(vm_mutex);
+    const auto pool = pool_pages();
+    const auto used = image_pages + contiguous_pages() + pool + committed_pages.size();
+    uint32_t bytes = 0;
+    for (auto& entry : reservations) bytes += entry.second;
+    out[1] = total_pages;
+    out[2] = used < total_pages ? total_pages - used : 0;
+    out[3] = committed_pages.size() * 4096;
+    out[4] = bytes;
+    out[5] = 0;
+    out[6] = pool;
+    out[7] = 0;
+    out[8] = image_pages;
     return 0;
 }
 

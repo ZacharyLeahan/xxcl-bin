@@ -1,4 +1,5 @@
 #include "kernel/exports.hpp"
+#include "kernel/xodk.hpp"
 #include "kernel/mmio.hpp"
 #include "kernel/dispatcher.hpp"
 #include "kernel/nt_time.hpp"
@@ -62,6 +63,7 @@ int main(int argc, char* argv[]) {
                   << "Kullanim: " << argv[0] << " <dosya.xbe> [--run] [--hdd-root path] [--dvd-root path]\n";
         return 1;
     }
+    xbe::kernel::set_guest_image_name(filepath);
     auto res = xbe::parse_file(filepath);
 
     if (!res.valid) {
@@ -69,6 +71,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    xbe::kernel::set_image_bytes(res.image_size);
     if (check_imports) {
         size_t missing = 0;
         for (auto ordinal : res.kernel_imports) {

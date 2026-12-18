@@ -39,13 +39,14 @@ add_library(xxcl_core STATIC
     src/kernel/vfs.cpp
     src/kernel/virtual_memory.cpp
     src/kernel/xodk.cpp
+    src/kernel/xodk_system.cpp
     src/kernel/xe.cpp
 )
 target_compile_features(xxcl_core PUBLIC cxx_std_20)
 target_compile_options(xxcl_core PUBLIC -m32 -mstackrealign -fno-omit-frame-pointer -Wall -Wextra)
 target_compile_definitions(xxcl_core PUBLIC _FILE_OFFSET_BITS=64)
 target_link_options(xxcl_core PUBLIC -m32)
-target_link_libraries(xxcl_core PUBLIC Threads::Threads)
+target_link_libraries(xxcl_core PUBLIC Threads::Threads crypto)
 
 add_executable(xbe-inspect src/main.cpp src/video/window.cpp)
 target_link_libraries(xbe-inspect PRIVATE xxcl_core SDL2)

@@ -1,5 +1,7 @@
 #include "xodk.hpp"
 #include "handles.hpp"
+#include "vfs.hpp"
+#include <cstring>
 
 #include <cerrno>
 #include <cstdint>
@@ -20,6 +22,7 @@ struct HandleRecord {
     FileHandleRecord file;
     pthread_t pthread;
     std::shared_ptr<Event> event{};
+    std::shared_ptr<std::string> link{};
 };
 
 struct ThreadReference {
@@ -244,7 +247,7 @@ int close_kernel_handle(void* handle) {
         record = it->second;
         g_handles.erase(it);
     }
-    if (record.thread || record.event) return 0;
+    if (record.thread || record.event || record.link) return 0;
     return close(record.file.fd) == 0 ? 0 : errno;
 }
 
@@ -278,6 +281,32 @@ extern "C" int32_t STD xbox_NtPulseEvent(void* h, int32_t* previous) {
         return static_cast<int32_t>(0xc0000008);
     auto old = xbox_KePulseEvent(it->second.event.get(), 0, false);
     if (previous) *previous = old;
+    return 0;
+}
+
+
+extern "C" int32_t STD xbox_NtOpenSymbolicLinkObject(void** out, OBJECT_ATTRIBUTES* attrs) {
+    if (!out || !attrs || attrs->RootDirectory || !attrs->ObjectName || !attrs->ObjectName->Buffer)
+        return static_cast<int32_t>(0xc000000d);
+    *out = nullptr;
+    auto name = attrs->ObjectName;
+    auto target = std::make_shared<std::string>();
+    if (!vfs_read_link(std::string(name->Buffer, name->Length), *target))
+        return static_cast<int32_t>(0xc0000034);
+    *out = allocate_handle({nullptr, {-1, false}, {}, {}, target});
+    return 0;
+}
+
+extern "C" int32_t STD xbox_NtQuerySymbolicLinkObject(void* h, STRING* out, uint32_t* length) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(h);
+    if (it == g_handles.end() || !it->second.link) return static_cast<int32_t>(0xc0000008);
+    const auto& value = *it->second.link;
+    if (length) *length = value.size();
+    if (!out || !out->Buffer || value.size() > out->MaximumLength) return static_cast<int32_t>(0xc0000023);
+    std::memcpy(out->Buffer, value.data(), value.size());
+    out->Length = value.size();
+    if (out->MaximumLength > out->Length) out->Buffer[out->Length] = 0;
     return 0;
 }
 

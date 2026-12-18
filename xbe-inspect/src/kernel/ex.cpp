@@ -1,5 +1,6 @@
 #include "../kernel.hpp"
 #include "ex.hpp"
+#include "xodk.hpp"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -8,6 +9,27 @@
 
 static std::unordered_map<void*, size_t> pool_allocs;
 static std::mutex pool_allocs_mutex;
+
+static std::mutex settings_mutex;
+static std::unordered_map<uint32_t, uint32_t> saved_settings;
+
+namespace xbe::kernel {
+uint32_t pool_pages() {
+    std::lock_guard lock(pool_allocs_mutex);
+    uint64_t bytes = 0;
+    for (const auto& entry : pool_allocs) bytes += entry.second;
+    return (bytes + 4095) / 4096;
+}
+
+// User DWORD settings are private to this guest process.
+extern "C" int32_t STD xbox_ExSaveNonVolatileSetting(uint32_t key, uint32_t type, const void* data, uint32_t bytes) {
+    record_kernel_call(29);
+    if (key >= 0x100 || type != 4 || !data || bytes != 4) return static_cast<int32_t>(0xc000000d);
+    std::lock_guard lock(settings_mutex);
+    std::memcpy(&saved_settings[key], data, 4);
+    return 0;
+}
+}
 
 static void* allocate_pool(uint32_t bytes) {
     if (!bytes) return nullptr;
@@ -60,6 +82,11 @@ extern "C" {
                 break;
         }
         
+        {
+            std::lock_guard lock(settings_mutex);
+            auto it = saved_settings.find(ValueIndex);
+            if (it != saved_settings.end()) dummy_val = it->second;
+        }
         if (Value && ValueLength >= 4) {
             *(uint32_t*)Value = dummy_val;
         } else if (Value && ValueLength > 0) {

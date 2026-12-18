@@ -7,6 +7,8 @@
 #include <mutex>
 #include <thread>
 #include <unistd.h>
+#include <string>
+#include <algorithm>
 
 namespace xbe::kernel {
 using namespace std::chrono;
@@ -98,4 +100,16 @@ extern "C" uint64_t STD xbox_KeQueryPerformanceFrequency() {
     record_kernel_call(127);
     return 3375000;
 }
+
+static std::string image_name;
+STRING xbox_XeImageFileName{};
+uint16_t xbox_XboxKrnlVersion[4]{1, 0, 5838, 1};
+uint8_t xbox_XboxHardwareInfo[8]{0, 0, 0, 0, 0xa1, 0xd3, 0, 0};
+
+void set_guest_image_name(const std::string& file) {
+    image_name = "\\Device\\CdRom0\\" + file.substr(file.find_last_of("/\\") + 1, 255);
+    xbox_XeImageFileName = {static_cast<uint16_t>(image_name.size()),
+                            static_cast<uint16_t>(image_name.size()+1), image_name.data()};
+}
+
 } // namespace xbe::kernel

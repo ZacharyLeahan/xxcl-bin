@@ -4,6 +4,7 @@
 namespace xbe {
 namespace kernel {
 
+bool vfs_read_link(const std::string&, std::string&);
 void vfs_init();
 void vfs_set_dvd_root(const std::string& root);
 void vfs_set_host_root(const std::string& root);

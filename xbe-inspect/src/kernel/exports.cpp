@@ -20,6 +20,23 @@ namespace kernel {
 
 static std::unordered_map<uint32_t, void*> kernel_exports = {
 
+    {335, reinterpret_cast<void*>(&xbox_XcSHAInit)},
+    {336, reinterpret_cast<void*>(&xbox_XcSHAUpdate)},
+    {337, reinterpret_cast<void*>(&xbox_XcSHAFinal)},
+    {340, reinterpret_cast<void*>(&xbox_XcHMAC)},
+    {253, reinterpret_cast<void*>(&xbox_PhyInitialize)},
+    {252, reinterpret_cast<void*>(&xbox_PhyGetLinkState)},
+    {360, reinterpret_cast<void*>(&xbox_HalInitiateShutdown)},
+    {50, reinterpret_cast<void*>(&xbox_HalWriteSMBusValue)},
+    {45, reinterpret_cast<void*>(&xbox_HalReadSMBusValue)},
+    {29, reinterpret_cast<void*>(&xbox_ExSaveNonVolatileSetting)},
+    {181, reinterpret_cast<void*>(&xbox_MmQueryStatistics)},
+    {322, xbox_XboxHardwareInfo},
+    {324, xbox_XboxKrnlVersion},
+    {326, &xbox_XeImageFileName},
+    {203, reinterpret_cast<void*>(&xbox_NtOpenSymbolicLinkObject)},
+    {215, reinterpret_cast<void*>(&xbox_NtQuerySymbolicLinkObject)},
+    {210, reinterpret_cast<void*>(&xbox_NtQueryFullAttributesFile)},
     {8, reinterpret_cast<void*>(&xbox_DbgPrint)},
     {363, reinterpret_cast<void*>(&xbox_RtlVsnprintf)},
     {51, reinterpret_cast<void*>(&xbox_InterlockedCompareExchange)},

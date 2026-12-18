@@ -28,6 +28,13 @@ auto find_allocation(void* address) {
 
 } // namespace
 
+uint32_t contiguous_pages() {
+    std::lock_guard lock(allocations_mutex);
+    uint64_t bytes = 0;
+    for (const auto& entry : allocations) bytes += entry.second.bytes;
+    return (bytes + 4095) / 4096;
+}
+
 extern "C" void __attribute__((stdcall)) xbox_MmFreeContiguousMemory(void* address) {
     record_kernel_call(171);
     std::lock_guard lock(allocations_mutex);

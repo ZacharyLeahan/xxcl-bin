@@ -486,6 +486,27 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoDeleteSymbolicLink(
 
 
 
+
+extern "C" int32_t STD xbox_NtQueryFullAttributesFile(OBJECT_ATTRIBUTES* attrs, void* out) {
+    if (!out) return STATUS_INVALID_PARAMETER;
+    std::string path;
+    auto status = get_xbox_path(attrs, path);
+    if (status) return status;
+    auto host = vfs_translate_path(path);
+    if (host.empty()) return STATUS_OBJECT_PATH_NOT_FOUND;
+    struct stat st{};
+    if (stat(host.c_str(), &st)) return status_from_errno(errno);
+    auto ticks = [](timespec t) {
+        return unix_epoch_ticks + t.tv_sec * ticks_per_second + t.tv_nsec / 100;
+    };
+    const int64_t values[] = {ticks(st.st_ctim), ticks(st.st_atim), ticks(st.st_mtim),
+                              ticks(st.st_ctim), st.st_blocks * 512, st.st_size};
+    const uint32_t flags = S_ISDIR(st.st_mode) ? 0x10 : 0x80;
+    std::memcpy(out, values, sizeof(values));
+    std::memcpy(static_cast<char*>(out) + sizeof(values), &flags, sizeof(flags));
+    return 0;
+}
+
 extern "C" int32_t STD xbox_NtFlushBuffersFile(void* h, IO_STATUS_BLOCK* ios) {
     FileHandleRecord f{};
     NTSTATUS status = !lookup_file_handle(h, f) ? STATUS_INVALID_HANDLE :

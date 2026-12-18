@@ -1,5 +1,7 @@
 # XXCL — Xbox Compatibility Layer
 
+[![CI](https://github.com/hakankayaci-smilegames/xxcl-bin/actions/workflows/ci.yml/badge.svg)](https://github.com/hakankayaci-smilegames/xxcl-bin/actions/workflows/ci.yml)
+
 **English** · [Türkçe](docs/README.tr.md)
 
 XXCL is an experimental compatibility layer that runs original Xbox executables (XBE) on Linux. Instead of emulating the CPU, it runs the 32-bit x86 guest code natively, implements Xbox kernel exports on top of Linux services, and models the memory-mapped hardware (NV2A GPU, APU and its DSP) in software.

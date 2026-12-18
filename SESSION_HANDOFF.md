@@ -5,7 +5,8 @@ The current goal is to move from the verified title screen to a controllable men
 ## Repository state (18 December 2026)
 
 - `main` contains the NV2A/SDL rendering path, the title-screen checkpoint and the public-release cleanup (license, contributing guide, docs).
-- Branch `dsp-movec-modifier` keeps commit `f2db393` (DSP `MOVEC` between modifier registers). It was written on top of `6a7a27b` and was not merged into `main`, because it conflicts with the later `apu_dsp.cpp` changes. Re-apply it by hand when DSP work resumes.
+- Branches `dsp-movec-modifier` and `feat/dsp-movec-modifier-copy` hold commit `f2db393` (DSP `MOVEC` between modifier registers). It is superseded: `main` already implements the more general `MOVEC S1,D2 / S2,D1` form with tests, so these branches can be deleted.
+- GitHub Actions (`.github/workflows/ci.yml`) builds and runs `ctest` on every push to `main` and every pull request.
 - Local debugging scratch (gdb scripts, patch scripts, logs, dumps) is intentionally untracked. Keep it out of Git.
 
 ## Reproduce
@@ -34,7 +35,7 @@ The draw count in this example targets the frame after the *Sega GT 2002* (PAL) 
 
 1. **Controller input.** The USB0 OHCI controller's HCCA address, IRQ1 wiring and control list are written during a real boot. Verify root-port change, device descriptors, transfer completion and input reports with standalone tests.
 2. **3D geometry.** For the attract-mode draws, trace `SET_TEXTURE_MATRIX_ENABLE`, lighting state, vertex arrays and the `ARRAY_ELEMENT16` chain (sample header `0x41BC1800`). Do not count drawing as done until geometry and camera transforms are applied.
-3. **DSP.** Continue from `P[0x174] = 0x0CC4A0` and the surrounding instructions; consider re-applying the `dsp-movec-modifier` branch. Never patch audio state or CPU wait flags by hand.
+3. **DSP.** Continue from `P[0x174] = 0x0CC4A0` and the surrounding instructions; Never patch audio state or CPU wait flags by hand.
 
 ## Invariants
 

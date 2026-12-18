@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install 32-bit toolchain and SDL2
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-multilib cmake libsdl2-dev:i386
+
+      - name: Configure
+        run: cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build
+        run: cmake --build xbe-inspect/build -j"$(nproc)"
+
+      - name: Test
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: ctest --test-dir xbe-inspect/build --output-on-failure

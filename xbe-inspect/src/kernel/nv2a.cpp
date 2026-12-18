@@ -148,6 +148,9 @@ static void* nv2a_worker_loop(void*) {
                     if (get != last_reported_dma_get && (trace || submission.result != Nv2aResult::incomplete)) {
                         printf("[NV2A] blocked GET=%08X PUT=%08X header=%08X reason=%s\n",
                                get, put, submission.header, stop_reason(submission.result));
+                        if (std::getenv("XXCL_OMEGA_LIVE"))
+                            dprintf(3, "GPU blocked GET=%08X PUT=%08X header=%08X reason=%s\n",
+                                    get, put, submission.header, stop_reason(submission.result));
                         last_reported_dma_get = get;
                     }
                     break;

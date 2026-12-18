@@ -264,6 +264,21 @@ void inline_draw() {
         zero, two, zero, one, one, half, zero, one, zero, half, zero, one});
     f.write(0x17FC, {0});
     check(f.ram[1024] == 0xFFFF8000, "float color and texture coordinates");
+    f.write(0x1E94, {4});
+    f.write(0x1B0C, {0});
+    f.write(0x304, {1});
+    f.write(0x344, {0x302, 0x303});
+    f.write(0x350, {0x8006});
+    f.write(0x17FC, {8});
+    constexpr uint32_t dim = 0x3F4CCCCD;
+    f.write(0x40001818, {
+        zero, zero, zero, one, zero, zero, zero, dim, zero, zero, zero, one,
+        two, zero, zero, one, zero, zero, zero, dim, one, zero, zero, one,
+        two, two, zero, one, zero, zero, zero, dim, one, one, zero, one,
+        zero, two, zero, one, zero, zero, zero, dim, zero, one, zero, one});
+    f.write(0x17FC, {0});
+    check(f.ram[1024] == 0xFF331A00, "80 percent black untextured overlay");
+    f.write(0x304, {0});
     f.ram[1024] = tint;
     f.write(0x30C, {1});
     f.write(0x1760, {0x42, 2, 2, 0x40, 2, 2, 2, 2, 2, 0x22});
@@ -281,7 +296,7 @@ void inline_draw() {
     f.write(0x17FC, {8});
     f.write(0x40001818, {zero, zero, half, one, tint, zero, zero});
     check(f.send(0x17FC, {0}).next_get == 0 && f.ram[1024] == unchanged &&
-          f.graphics.draws() == 3, "incomplete geometry must not complete or draw");
+          f.graphics.draws() == 4, "incomplete geometry must not complete or draw");
 }
 
 } // namespace

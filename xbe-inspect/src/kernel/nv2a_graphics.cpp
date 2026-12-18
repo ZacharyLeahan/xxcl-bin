@@ -371,8 +371,9 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
     const uint32_t texture = reg(0x1B04), context = texture & 3;
     const uint32_t color = (texture >> 8) & 0xFF;
     const uint32_t rgb = reg(format) & 15;
-    if (!(reg(0x1B0C) & (1u << 30)) || (context != 1 && context != 2) ||
-        (texture & 0xF0) != 0x20 ||
+    const bool textured = reg(0x1B0C) & (1u << 30);
+    if ((textured && ((context != 1 && context != 2) || (texture & 0xF0) != 0x20)) ||
+        (!textured && (primitive_ != 8 || ((reg(0x1B4C) | reg(0x1B8C) | reg(0x1BCC)) & (1u << 30)))) ||
         (reg(format) & 0xFF00) != 0x100 || (rgb != 4 && rgb != 5 && rgb != 8) ||
         reg(0x32C) ||
         (reg(clip_x) & 0xFFFF) || (reg(clip_y) & 0xFFFF)) return Nv2aResult::unsupported;
@@ -402,7 +403,12 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
             (reg(0x304) && reg(0x350) != 0x8006)) return Nv2aResult::unsupported;
         Nv2aTexture source{static_cast<TextureFormat>(color), 1u << ((texture >> 20) & 15),
                            1u << ((texture >> 24) & 15), {}, ((reg(0x1B14) >> 16) & 0xFF) > 1};
-        if (source.pitched()) {
+        // With texture stages disabled, the diffuse color alone supplies
+        // the fragment. Use the identity texel for the modulation path.
+        static constexpr uint32_t white[] = {0xFFFFFFFF};
+        if (!textured) {
+            source = {TextureFormat::argb, 1, 1, white, false};
+        } else if (source.pitched()) {
             const auto bytes = reg(0x1B10) >> 16;
             if (bytes % 4) return Nv2aResult::invalid;
             source.width = reg(0x1B1C) >> 16;
@@ -410,7 +416,7 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
             source.stride = bytes / 4;
         }
         if (!source.word_count()) return Nv2aResult::unsupported;
-        source.data = memory.dma_range(handle, reg(0x1B00), source.word_count(), false);
+        if (textured) source.data = memory.dma_range(handle, reg(0x1B00), source.word_count(), false);
         if (source.data.empty()) return Nv2aResult::unmapped;
         Nv2aImage depth{};
         if (reg(0x30C)) {

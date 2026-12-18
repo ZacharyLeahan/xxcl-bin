@@ -18,6 +18,8 @@ from symbolize import symbols, resolve
 
 DEBUG = GDB.split('tbreak xbe::resolve_kernel_imports')[0] + r"""
 set editing off
+set style enabled off
+set width 0
 set print thread-events off
 handle SIGTRAP nostop noprint pass
 define resume
@@ -186,7 +188,7 @@ class Controller:
         self.user.GetWindowThreadProcessId(self.user.GetForegroundWindow(), ctypes.byref(owner))
         active = enabled and owner.value == pid
         if active:
-            held.update(key for vk, key in KEYS.items() if self.user.GetAsyncKeyState(vk) & 0x8000)
+            held.update(key for vk, key in KEYS.items() if self.user.GetAsyncKeyState(vk) & 0x8001)
         fresh = []
         for key in sorted(held):
             if not active or not self.active:

@@ -1,3 +1,4 @@
+#include "xodk.hpp"
 #include "mm.hpp"
 #include "../kernel.hpp"
 
@@ -15,6 +16,11 @@ constexpr NTSTATUS conflict = static_cast<NTSTATUS>(0xC0000018);
 constexpr NTSTATUS no_memory = static_cast<NTSTATUS>(0xC0000017);
 std::mutex vm_mutex;
 std::map<uintptr_t, size_t> reservations;
+std::map<uintptr_t, uint32_t> initial_protection;
+std::map<uintptr_t, uint32_t> committed_pages;
+void forget_pages(uintptr_t start, size_t size) {
+    committed_pages.erase(committed_pages.lower_bound(start), committed_pages.lower_bound(start + size));
+}
 
 bool page_range(void* base, size_t bytes, uintptr_t& start, size_t& length) {
     const uintptr_t address = reinterpret_cast<uintptr_t>(base);
@@ -51,10 +57,14 @@ extern "C" NTSTATUS __attribute__((stdcall)) xbox_NtAllocateVirtualMemory(
         if (region == MAP_FAILED) return *base ? conflict : no_memory;
         start = reinterpret_cast<uintptr_t>(region);
         reservations.emplace(start, length);
+        initial_protection[start] = protection;
     } else {
         if (!reserved(start, length)) return conflict;
         if (mprotect(reinterpret_cast<void*>(start), length, access)) return no_memory;
     }
+    if (type & commit)
+        for (size_t offset = 0; offset < length; offset += 4096)
+            committed_pages[start + offset] = protection;
     *base = reinterpret_cast<void*>(start);
     *size = length;
     return 0;
@@ -70,6 +80,8 @@ extern "C" NTSTATUS __attribute__((stdcall)) xbox_NtFreeVirtualMemory(
         if (*size || region == reservations.end()) return invalid;
         if (munmap(*base, region->second)) return invalid;
         *size = region->second;
+        forget_pages(region->first, region->second);
+        initial_protection.erase(region->first);
         reservations.erase(region);
         return 0;
     }
@@ -80,8 +92,41 @@ extern "C" NTSTATUS __attribute__((stdcall)) xbox_NtFreeVirtualMemory(
     if (!page_range(*base, bytes, start, length) || !reserved(start, length)) return invalid;
     auto* pages = reinterpret_cast<void*>(start);
     if (madvise(pages, length, MADV_DONTNEED) || mprotect(pages, length, PROT_NONE)) return invalid;
+    forget_pages(start, length);
     *base = pages;
     *size = length;
+    return 0;
+}
+
+
+extern "C" int32_t STD xbox_NtQueryVirtualMemory(void* address, MemoryInfo* info) {
+    record_kernel_call(217);
+    if (!info) return invalid;
+    std::lock_guard lock(vm_mutex);
+    const auto start = reinterpret_cast<uintptr_t>(address) & ~page_mask;
+    const auto next = reservations.upper_bound(start);
+    if (!reserved(start, 1)) {
+        const auto end = next == reservations.end() ? UINT32_MAX & ~page_mask : next->first;
+        if (end <= start) return invalid;
+        *info = {start, 0, 0, end - start, 0x10000, 0, 0};
+        return 0;
+    }
+    const auto [base, bytes] = *std::prev(next);
+    auto page = committed_pages.lower_bound(start);
+    const bool active = page != committed_pages.end() && page->first == start;
+    const auto protection = active ? page->second : 0;
+    uintptr_t end = base + bytes;
+    if (!active && page != committed_pages.end() && page->first < end) end = page->first;
+    if (active) {
+        end = start;
+        while (page != committed_pages.end() && end < base + bytes &&
+               page->first == end && page->second == protection) {
+            end += 4096;
+            ++page;
+        }
+    }
+    *info = {start, base, initial_protection.at(base), end - start,
+             active ? commit : reserve, protection, 0x20000};
     return 0;
 }
 

@@ -1,3 +1,4 @@
+#include "xodk.hpp"
 #include "dispatcher.hpp"
 #include "kpcr.hpp"
 #include "nt_time.hpp"
@@ -247,10 +248,11 @@ extern "C" int32_t __attribute__((stdcall)) xbox_KeWaitForSingleObject(
     void* object, uint32_t, uint32_t, uint8_t, const int64_t* timeout) {
     using namespace std::chrono;
     auto* event = static_cast<Event*>(object);
-    if (!event || (event->type & ~9u)) return static_cast<int32_t>(0xC0000024);
+    if (!event || (event->type != 5 && (event->type & ~9u))) return static_cast<int32_t>(0xC0000024);
     std::unique_lock lock(event_lock);
     if (event->state > 0) {
-        if (event->type & 1) event->state = 0;
+        if (event->type == 5) --event->state;
+        else if (event->type & 1) event->state = 0;
         return 0;
     }
     if (timeout && !*timeout) return 0x102;
@@ -266,6 +268,32 @@ extern "C" int32_t __attribute__((stdcall)) xbox_KeWaitForSingleObject(
     }
     std::erase(waiters, &waiter);
     return waiter.released ? 0 : 0x102; // STATUS_TIMEOUT
+}
+
+
+extern "C" void STD xbox_KeInitializeSemaphore(Semaphore* sem, int32_t count, int32_t limit) {
+    std::lock_guard lock(event_lock);
+    *sem = Semaphore{Event{5}, limit};
+    sem->header.size = 5;
+    sem->header.state = count;
+    auto list = reinterpret_cast<uintptr_t>(sem->header.wait_list);
+    sem->header.wait_list[0] = sem->header.wait_list[1] = list;
+}
+
+extern "C" int32_t STD xbox_KeReleaseSemaphore(Semaphore* sem, int32_t, int32_t count, uint8_t) {
+    std::lock_guard lock(event_lock);
+    auto& event = sem->header;
+    const int32_t previous = event.state;
+    if (count <= 0 || count > sem->limit - previous) return static_cast<int32_t>(0xC0000047);
+    event.state += count;
+    for (auto* waiter : waiters) {
+        if (!event.state) break;
+        if (waiter->event != &event || waiter->released) continue;
+        --event.state;
+        waiter->released = true;
+        waiter->wake.notify_one();
+    }
+    return previous;
 }
 
 } // namespace xbe::kernel

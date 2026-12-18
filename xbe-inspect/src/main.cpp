@@ -1,3 +1,4 @@
+#include "kernel/exports.hpp"
 #include "kernel/mmio.hpp"
 #include "kernel/dispatcher.hpp"
 #include "kernel/nt_time.hpp"
@@ -36,13 +37,14 @@ void print_str_row(const std::string& label, const std::string& value, const std
 int main(int argc, char* argv[]) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
-    bool run_mode = false;
+    bool run_mode = false, check_imports = false;
     std::string filepath;
     std::string hdd_root, dvd_root;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--run") {
+        if (arg == "--check-imports") check_imports = true;
+        else if (arg == "--run") {
             run_mode = true;
         } else if (arg == "--hdd-root" || arg == "--dvd-root") {
             if (i + 1 >= argc) {
@@ -65,6 +67,18 @@ int main(int argc, char* argv[]) {
     if (!res.valid) {
         std::cerr << RED << "[XBE PARSE HATASI] " << res.error_message << RESET << "\n";
         return 1;
+    }
+
+    if (check_imports) {
+        size_t missing = 0;
+        for (auto ordinal : res.kernel_imports) {
+            if (xbe::kernel::get_kernel_export(ordinal)) continue;
+            ++missing;
+            const char* name = xbe::kernel::get_kernel_export_name(ordinal);
+            std::cout << ordinal << " " << (name ? name : "Unknown") << "\n";
+        }
+        std::cout << missing << " missing of " << res.kernel_imports.size() << " imports\n";
+        return missing ? 2 : 0;
     }
 
     std::cout << "\n" << CYAN << "=== XBE INsPECTOR ===" << RESET << "\n\n";

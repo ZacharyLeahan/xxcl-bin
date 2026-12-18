@@ -1,3 +1,4 @@
+#include "xodk.hpp"
 #include "io.hpp"
 #include "nt_time.hpp"
 #include "vfs.hpp"
@@ -484,6 +485,34 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoDeleteSymbolicLink(
 
 
 
+
+extern "C" int32_t STD xbox_NtFlushBuffersFile(void* h, IO_STATUS_BLOCK* ios) {
+    FileHandleRecord f{};
+    NTSTATUS status = !lookup_file_handle(h, f) ? STATUS_INVALID_HANDLE :
+        f.cdrom ? STATUS_MEDIA_WRITE_PROTECTED : fsync(f.fd) ? status_from_errno(errno) : STATUS_SUCCESS;
+    set_io_status(ios, status);
+    return status;
+}
+
+extern "C" int32_t STD xbox_NtSetInformationFile(void* h, IO_STATUS_BLOCK* ios, void* info,
+                                                uint32_t length, uint32_t kind) {
+    FileHandleRecord f{};
+    int64_t n;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!lookup_file_handle(h, f)) status = STATUS_INVALID_HANDLE;
+    else if (kind != 14 && kind != 20) status = STATUS_INVALID_INFO_CLASS;
+    else if (!info || length < sizeof(n)) status = STATUS_INFO_LENGTH_MISMATCH;
+    else {
+        std::memcpy(&n, info, sizeof(n));
+        if (n < 0) status = STATUS_INVALID_PARAMETER;
+        else if (kind == 20 && f.cdrom) status = STATUS_MEDIA_WRITE_PROTECTED;
+        else if ((kind == 14 ? lseek(f.fd, n, SEEK_SET) : ftruncate(f.fd, n)) < 0)
+            status = status_from_errno(errno);
+    }
+    set_io_status(ios, status);
+    return status;
+}
+
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryInformationFile(
     void* FileHandle,
     IO_STATUS_BLOCK* IoStatusBlock,
@@ -509,6 +538,15 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryInformationFile(
     if (fstat(fd, &stat_info) != 0) {
         const NTSTATUS status = status_from_errno(errno);
         set_io_status(IoStatusBlock, status);
+        return status;
+    }
+
+    if (FileInformationClass == 14) {
+        int64_t position = lseek(fd, 0, SEEK_CUR);
+        NTSTATUS status = Length < sizeof(position) ? STATUS_INFO_LENGTH_MISMATCH :
+                          position < 0 ? status_from_errno(errno) : STATUS_SUCCESS;
+        if (!status) std::memcpy(FileInformation, &position, sizeof(position));
+        set_io_status(IoStatusBlock, status, status ? 0 : sizeof(position));
         return status;
     }
 

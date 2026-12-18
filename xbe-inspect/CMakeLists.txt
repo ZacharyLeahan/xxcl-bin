@@ -38,6 +38,7 @@ add_library(xxcl_core STATIC
     src/kernel/unwind.cpp
     src/kernel/vfs.cpp
     src/kernel/virtual_memory.cpp
+    src/kernel/xodk.cpp
     src/kernel/xe.cpp
 )
 target_compile_features(xxcl_core PUBLIC cxx_std_20)
@@ -55,6 +56,7 @@ if(BUILD_TESTING)
         apu_dsp_contract_tests
         apu_dsp_dma_contract_tests
         io_contract_tests
+        xodk_tests
         kernel_runtime_tests
         memory_contract_tests
         mmio_contract_tests

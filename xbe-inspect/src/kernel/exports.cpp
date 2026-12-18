@@ -1,3 +1,4 @@
+#include "xodk.hpp"
 #include "nt_time.hpp"
 #include "dispatcher.hpp"
 #include "exports.hpp"
@@ -19,6 +20,26 @@ namespace kernel {
 
 static std::unordered_map<uint32_t, void*> kernel_exports = {
 
+    {8, reinterpret_cast<void*>(&xbox_DbgPrint)},
+    {363, reinterpret_cast<void*>(&xbox_RtlVsnprintf)},
+    {51, reinterpret_cast<void*>(&xbox_InterlockedCompareExchange)},
+    {52, reinterpret_cast<void*>(&xbox_InterlockedDecrement)},
+    {53, reinterpret_cast<void*>(&xbox_InterlockedIncrement)},
+    {57, reinterpret_cast<void*>(&xbox_InterlockedPopEntrySList)},
+    {58, reinterpret_cast<void*>(&xbox_InterlockedPushEntrySList)},
+    {238, reinterpret_cast<void*>(&xbox_NtYieldExecution)},
+    {104, reinterpret_cast<void*>(&xbox_KeGetCurrentThread)},
+    {99, reinterpret_cast<void*>(&xbox_KeDelayExecutionThread)},
+    {126, reinterpret_cast<void*>(&xbox_KeQueryPerformanceCounter)},
+    {127, reinterpret_cast<void*>(&xbox_KeQueryPerformanceFrequency)},
+    {193, reinterpret_cast<void*>(&xbox_NtCreateSemaphore)},
+    {222, reinterpret_cast<void*>(&xbox_NtReleaseSemaphore)},
+    {205, reinterpret_cast<void*>(&xbox_NtPulseEvent)},
+    {112, reinterpret_cast<void*>(&xbox_KeInitializeSemaphore)},
+    {132, reinterpret_cast<void*>(&xbox_KeReleaseSemaphore)},
+    {198, reinterpret_cast<void*>(&xbox_NtFlushBuffersFile)},
+    {226, reinterpret_cast<void*>(&xbox_NtSetInformationFile)},
+    {217, reinterpret_cast<void*>(&xbox_NtQueryVirtualMemory)},
     {1, reinterpret_cast<void*>(&xbox_AvGetSavedDataAddress)},
     {3, reinterpret_cast<void*>(&xbox_AvSetDisplayMode)},
     {4, reinterpret_cast<void*>(&xbox_AvSetSavedDataAddress)},

@@ -1,3 +1,4 @@
+#include "xodk.hpp"
 #include "handles.hpp"
 
 #include <cerrno>
@@ -195,7 +196,7 @@ extern "C" int32_t __attribute__((stdcall)) xbox_NtCreateEvent(
 extern "C" int32_t __attribute__((stdcall)) xbox_NtClearEvent(void* handle) {
     std::lock_guard lock(g_handles_mutex);
     const auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.event) return static_cast<int32_t>(0xC0000008);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type == 5) return static_cast<int32_t>(0xC0000008);
     clear_event(*it->second.event);
     return 0;
 }
@@ -203,7 +204,7 @@ extern "C" int32_t __attribute__((stdcall)) xbox_NtClearEvent(void* handle) {
 extern "C" int32_t __attribute__((stdcall)) xbox_NtSetEvent(void* handle, int32_t* previous) {
     std::lock_guard lock(g_handles_mutex);
     const auto it = g_handles.find(handle);
-    if (it == g_handles.end() || !it->second.event) return static_cast<int32_t>(0xC0000008);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type == 5) return static_cast<int32_t>(0xC0000008);
     const int32_t state = xbox_KeSetEvent(it->second.event.get(), 0, false);
     if (previous) *previous = state;
     return 0;
@@ -245,6 +246,39 @@ int close_kernel_handle(void* handle) {
     }
     if (record.thread || record.event) return 0;
     return close(record.file.fd) == 0 ? 0 : errno;
+}
+
+
+extern "C" int32_t STD xbox_NtCreateSemaphore(void** output, void* attrs, int32_t initial, int32_t limit) {
+    if (!output || limit <= 0 || initial < 0 || initial > limit) return static_cast<int32_t>(0xc000000d);
+    if (attrs) return static_cast<int32_t>(0xc00000bb);
+    auto sem = std::make_shared<Semaphore>();
+    xbox_KeInitializeSemaphore(sem.get(), initial, limit);
+    *output = allocate_handle({nullptr, {-1, false}, {}, std::shared_ptr<Event>(sem, &sem->header)});
+    return 0;
+}
+
+extern "C" int32_t STD xbox_NtReleaseSemaphore(void* h, int32_t count, int32_t* previous) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(h);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type != 5)
+        return static_cast<int32_t>(0xc0000008);
+    if (count <= 0) return static_cast<int32_t>(0xc000000d);
+    auto* sem = reinterpret_cast<Semaphore*>(it->second.event.get());
+    auto old = xbox_KeReleaseSemaphore(sem, 0, count, 0);
+    if (old < 0) return old;
+    if (previous) *previous = old;
+    return 0;
+}
+
+extern "C" int32_t STD xbox_NtPulseEvent(void* h, int32_t* previous) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(h);
+    if (it == g_handles.end() || !it->second.event || it->second.event->type > 1)
+        return static_cast<int32_t>(0xc0000008);
+    auto old = xbox_KePulseEvent(it->second.event.get(), 0, false);
+    if (previous) *previous = old;
+    return 0;
 }
 
 } // namespace xbe::kernel

@@ -8,6 +8,10 @@ XXCL is an experimental compatibility layer that runs original Xbox executables 
 
 > **Only run XBE files you trust.** Guest code runs inside the XXCL process with your user permissions. A separate virtual HDD keeps saves apart but is **not** a sandbox.
 
+## XODK and Kodi debugging fork
+
+See the [Omega debugging guide](xbe-inspect/OMEGA.md) for the private ZIP probe, i386 OpenSSL dependency, import coverage, GDB commands, memory traces, guest symbol lookup and current limitations. The status below describes upstream.
+
 ## Status
 
 As of December 2026, a retail title (*Sega GT 2002*, PAL) boots from an extracted DVD directory through its publisher logos, the Sofdec/ADX splash and the full-motion intro video, and reaches the 640 × 480 **PRESS START BUTTON** title screen. Every frame is produced by the game's own NV2A command stream and presented through SDL2.

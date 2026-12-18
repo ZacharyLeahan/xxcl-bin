@@ -73,7 +73,14 @@ if(BUILD_TESTING)
     set_tests_properties(kernel_runtime_tests PROPERTIES TIMEOUT 8)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
+    find_program(GDB_PATH gdb)
+    if(GDB_PATH)
+        add_test(NAME debugger_commands COMMAND ${GDB_PATH} -nx -batch
+            -x ${CMAKE_CURRENT_SOURCE_DIR}/omega.gdb
+            -ex "help omega-threads" -ex "help omega-pc" $<TARGET_FILE:xbe-inspect>)
+    endif()
     if(Python3_Interpreter_FOUND)
+        add_test(NAME symbol_map COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/symbol_test.py)
         add_test(NAME first_frame
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/first_frame.py
                     --verify $<TARGET_FILE:xbe-inspect>)

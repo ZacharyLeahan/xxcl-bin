@@ -186,6 +186,10 @@ void __attribute__((stdcall)) worker(void* context) {
     asm volatile("movl %%fs:0x18,%0" : "=r"(kpcr));
     check(kpcr && kpcr->Self == kpcr && kpcr->CurrentThreadPtr == current_thread_address(),
           "child FS and KTHREAD identity");
+    void* idle;
+    asm volatile("movl %%fs:0x20,%0; movl 8(%0),%0" : "=r"(idle));
+    check(idle && idle == kpcr->IdleThread && idle != current_thread_address(),
+          "processor block idle thread");
     void* fields[4];
     std::memcpy(fields, static_cast<uint8_t*>(kpcr->CurrentThreadPtr) + 0x1C, sizeof(fields));
     check(fields[0] == kpcr->StackBase && fields[1] == kpcr->StackLimit &&

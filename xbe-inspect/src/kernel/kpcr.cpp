@@ -27,7 +27,12 @@ void initialize_thread_kpcr(XBOX_KPCR& kpcr, uint8_t* thread, uint8_t* base,
     kpcr.Self = &kpcr;
     kpcr.StackBase = base;
     kpcr.StackLimit = limit;
-    kpcr.CurrentThread = kpcr.CurrentThreadPtr = thread;
+    // XODK reads PRCB->IdleThread->KernelTime for the CPU usage display.
+    // No emulated idle scheduler yet. Its cumulative idle ticks stay zero.
+    alignas(16) static uint8_t idle_thread[0x2000]{};
+    kpcr.ProcessorBlock = &kpcr.CurrentThreadPtr;
+    kpcr.CurrentThreadPtr = thread;
+    kpcr.IdleThread = idle_thread;
     // KTHREAD StackBase, StackLimit, KernelStack and TlsData.
     void* fields[]{base, limit, tls ? tls : base, tls};
     std::memcpy(thread + 0x1C, fields, sizeof(fields));

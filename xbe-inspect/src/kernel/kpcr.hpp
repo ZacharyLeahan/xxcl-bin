@@ -14,10 +14,12 @@ struct XBOX_KPCR {
     void* ArbitraryUserPointer;// 0x14
     XBOX_KPCR* Self;           // 0x18: fs:[0x18] KPCR Self Pointer
     void* PCRB;                // 0x1C
-    void* CurrentThread;       // 0x20
+    void* ProcessorBlock;      // 0x20: address of the embedded PRCB
     uint8_t Irql;              // 0x24: fs:[0x24] Current IRQL (0 = PASSIVE_LEVEL)
     uint8_t Padding[3];        // 0x25-0x27
     void* CurrentThreadPtr;    // 0x28: fs:[0x28] PKTHREAD pointer
+    void* NextThread;          // 0x2C
+    void* IdleThread;          // 0x30: PRCB + 8
 };
 #pragma pack(pop)
 

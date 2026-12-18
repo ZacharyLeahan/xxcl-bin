@@ -67,7 +67,10 @@ def omega_guest(root):
         return struct.pack("<BI", 0x68, value)
 
     # XODK returns from its entry point after creating the main thread.
-    entry = b"".join(push(x) for x in (0, 0, 0, 0, 0x11100, 0, 20, 65536, 0, 0x11400))
+    # Read the Xbox power-on multiplier just like the XODK clock initializer.
+    entry = b"\xb9\x2a\x00\x00\x00\x0f\x32\x3d\x00\x00\x00\x01\x74\x02\x0f\x0b"
+    entry += b"\x85\xd2\x74\x02\x0f\x0b"
+    entry += b"".join(push(x) for x in (0, 0, 0, 0, 0x11100, 0, 20, 65536, 0, 0x11400))
     entry += call(255) + b"\x31\xc0\xc3"
     data[0x1000:0x1000+len(entry)] = entry
     # Check KTHREAD.TlsData, its self pointer and a fastcall atomic increment.

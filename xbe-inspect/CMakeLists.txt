@@ -9,6 +9,7 @@ find_package(Threads REQUIRED)
 add_library(xxcl_core STATIC
     src/xbe.cpp
     src/loader.cpp
+    src/omega_live.cpp
     src/kernel.cpp
     src/kernel/apu.cpp
     src/kernel/apu_dsp.cpp

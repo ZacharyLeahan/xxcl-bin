@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "../omega_live.hpp"
 #include "../kernel/apu.hpp"
 #include "../kernel/nv2a.hpp"
 #include "../kernel/nv2a_graphics.hpp"
@@ -29,6 +30,7 @@ bool show_monitor = false;
 void present_guest_surface() {
     auto frame = kernel::nv2a_take_frame();
     if (!frame.pixels.empty()) {
+        live::present(frame);
         const int width = static_cast<int>(frame.width);
         const int height = static_cast<int>(frame.height);
         int old_width = 0, old_height = 0;

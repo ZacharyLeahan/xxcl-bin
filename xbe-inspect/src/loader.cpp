@@ -1,5 +1,6 @@
 #include "kernel/handles.hpp"
 #include "loader.hpp"
+#include "omega_live.hpp"
 #include "kernel.hpp"
 #include "kernel/kpcr.hpp"
 #include "kernel/vfs.hpp"
@@ -148,6 +149,10 @@ bool load_and_run(const ParseResult& res, const std::string& filepath) {
         return false;
     }
 
+    if (!live::bind_input(res)) {
+        std::cerr << "Unsupported Kodi input ABI or live display unavailable\n";
+        return false;
+    }
     struct sigaction sa{};
     sa.sa_flags = SA_SIGINFO;
     sigemptyset(&sa.sa_mask);

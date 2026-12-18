@@ -31,19 +31,12 @@ bool overlaps(uint64_t start, uint64_t size, uint64_t other_start, uint64_t othe
 }
 
 uint32_t allocate_physical_locked(uintptr_t host_start, size_t size, size_t alignment,
-                                  uint32_t lowest_address, uint32_t highest_address) {
+                                  uint32_t lowest_address, uint32_t highest_address, bool direct = false) {
     if (host_start == 0 || size == 0 || alignment == 0 || (alignment & (alignment - 1)) != 0) return 0;
     if (lowest_address == 0) lowest_address = physical_floor;
     if (highest_address == 0 || highest_address > physical_ceiling) highest_address = physical_ceiling;
     if (lowest_address < physical_floor) lowest_address = physical_floor;
     if (lowest_address > highest_address) return 0;
-
-    auto host_after = regions_by_host.upper_bound(host_start);
-    if (host_after != regions_by_host.begin()) {
-        const auto& previous = std::prev(host_after)->second;
-        if (host_start >= previous.host_start && host_start < previous.host_start + previous.size) return 0;
-    }
-    if (host_after != regions_by_host.end() && host_start + size > host_after->second.host_start) return 0;
 
     uint64_t candidate = align_up(lowest_address, alignment);
     for (const auto& [physical_start, region] : regions_by_physical) {
@@ -53,6 +46,14 @@ uint32_t allocate_physical_locked(uintptr_t host_start, size_t size, size_t alig
         }
     }
     if (candidate > highest_address || size - 1 > highest_address - candidate) return 0;
+
+    if (direct) host_start += candidate;
+    auto host_after = regions_by_host.upper_bound(host_start);
+    if (host_after != regions_by_host.begin()) {
+        const auto& previous = std::prev(host_after)->second;
+        if (host_start >= previous.host_start && host_start < previous.host_start + previous.size) return 0;
+    }
+    if (host_after != regions_by_host.end() && host_start + size > host_after->second.host_start) return 0;
 
     Region region{host_start, size, static_cast<uint32_t>(candidate)};
     regions_by_host.emplace(host_start, region);
@@ -71,6 +72,13 @@ uint32_t host_to_physical_locked(uintptr_t host_address) {
 } // namespace
 
 GuestDmaAccess::GuestDmaAccess() : lock_(regions_mutex) {}
+
+void* register_direct_dma(size_t size, size_t alignment, uint32_t low, uint32_t high) {
+    std::lock_guard lock(regions_mutex);
+    constexpr uintptr_t base = 0x80000000u;
+    const auto offset = allocate_physical_locked(base, size, alignment, low, high, true);
+    return offset ? reinterpret_cast<void*>(base + offset) : nullptr;
+}
 
 std::span<uint32_t> GuestDmaAccess::words(uint32_t address, size_t count) const {
     if ((address & 3) || !count || address < guest_dma_memory_start ||

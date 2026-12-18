@@ -7,6 +7,8 @@
 
 namespace xbe::kernel {
 
+void* register_direct_dma(size_t size, size_t alignment, uint32_t low, uint32_t high);
+
 // Hold the registration lock while accessing a DMA allocation. A guest
 // free must unregister it before unmapping the underlying pages.
 class GuestDmaAccess {

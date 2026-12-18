@@ -8,6 +8,8 @@ typedef int32_t NTSTATUS;
 namespace xbe {
 namespace kernel {
 
+void enable_direct_dma();
+
 extern "C" void __attribute__((__stdcall__)) xbox_MmFreeContiguousMemory(void* BaseAddress);
 
 extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(size_t NumberOfBytes);

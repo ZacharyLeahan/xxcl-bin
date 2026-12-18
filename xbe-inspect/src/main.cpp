@@ -158,6 +158,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "[MM] Could not reserve guest memory.\n";
             return 1;
         }
+        if (omega_hdd) xbe::kernel::enable_direct_dma();
         if (!xbe::kernel::nv2a_init_mmio()) return 1;
         if (!xbe::kernel::hal_init_mmio()) return 1;
         if (!xbe::video::video_init_window(640, 480) || !xbe::kernel::nv2a_start_worker()) return 1;

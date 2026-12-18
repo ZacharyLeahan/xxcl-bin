@@ -15,7 +15,9 @@ namespace {
 struct Allocation {
     size_t bytes;
     bool shared;
+    bool direct = false;
 };
+bool direct_dma = false;
 std::unordered_map<void*, Allocation> allocations;
 std::mutex allocations_mutex;
 
@@ -28,6 +30,8 @@ auto find_allocation(void* address) {
 }
 
 } // namespace
+
+void enable_direct_dma() { direct_dma = true; }
 
 uint32_t contiguous_pages() {
     std::lock_guard lock(allocations_mutex);
@@ -45,6 +49,7 @@ extern "C" void __attribute__((stdcall)) xbox_MmFreeContiguousMemory(void* addre
     // Wait for in-flight DMA accesses before revoking any view.
     physical_memory_unregister(base);
     allocations.erase(it);
+    if (allocation.direct) return; // Permanent KSEG0 mirror, reusable after unregister.
     if (allocation.shared) release_guest_dma_memory(base, allocation.bytes);
     else std::free(base);
 }
@@ -111,6 +116,15 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemoryEx(
 
     size_t alloc_size = (NumberOfBytes + 4095) & ~4095;
     std::lock_guard lock(allocations_mutex);
+    // XODK derives PFIFO jumps by masking KSEG0 pointers to 28 bits.
+    // The pointer and MmGetPhysicalAddress must name the same GPU bytes.
+    if (direct_dma) {
+        void* ptr = register_direct_dma(alloc_size, align, LowestAcceptableAddress,
+                                        HighestAcceptableAddress);
+        if (!ptr) return nullptr;
+        allocations.emplace(ptr, Allocation{alloc_size, false, true});
+        return std::memset(ptr, 0, alloc_size);
+    }
     void* ptr = allocate_guest_dma_memory(alloc_size, align);
 
     if (!ptr) {
@@ -138,6 +152,7 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(si
     if (NumberOfBytes == 0 || NumberOfBytes > 0x10000000) {
         return nullptr;
     }
+    if (direct_dma) return xbox_MmAllocateContiguousMemoryEx(NumberOfBytes, 0, 0, 4096, 4);
 
     void* ptr = nullptr;
     

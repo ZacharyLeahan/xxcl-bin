@@ -33,5 +33,10 @@ int main() {
     if (xbe::kernel::physical_memory_map_page(static_cast<char*>(allocation) + 0x2fff) != page_physical) return 12;
     xbe::kernel::physical_memory_unregister(static_cast<char*>(allocation) + 0x2000);
     std::free(allocation);
+    auto direct = xbe::kernel::register_direct_dma(0x2000, 0x1000, 0x20000, 0x21fff);
+    if (direct != reinterpret_cast<void*>(0x80020000u)) return 13;
+    if (xbe::kernel::physical_memory_from_host(direct) != 0x20000u) return 14;
+    if (xbe::kernel::register_direct_dma(0x1000, 0x1000, 0x20000, 0x21fff)) return 15;
+    if (!xbe::kernel::physical_memory_unregister(direct)) return 16;
     return 0;
 }

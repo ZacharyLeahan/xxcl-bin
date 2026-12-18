@@ -97,6 +97,8 @@ Pull requests and forks are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fir
 
 ## License
 
-XXCL is **source-available, not open source**. You may view it, fork it on GitHub, build it for personal evaluation and contribute back. Redistribution, commercial use and separate derivative projects require written permission. See [LICENSE](LICENSE).
+Copyright (c) 2026 Hakan Kayacı (Smile Games).
+
+XXCL is free software, licensed under the [GNU General Public License v3.0](LICENSE). You may use, study, modify and redistribute it, as long as any distributed version, modified or not, is also released under GPL-3.0 with its source code.
 
 No game files, BIOS or kernel images are included. XXCL is not affiliated with or endorsed by Microsoft, Sega or any game publisher. Xbox is a trademark of Microsoft.

@@ -67,4 +67,4 @@ C++ tests link `xxcl_core` directly. The Python tests run only when CMake finds 
 
 ## Repository hygiene
 
-Only source, tests and documentation are tracked. Local debugging scratch, build trees, virtual HDD contents and captures are ignored. The project is source-available under the terms in [LICENSE](LICENSE). Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Only source, tests and documentation are tracked. Local debugging scratch, build trees, virtual HDD contents and captures are ignored. The project is licensed under GPL-3.0 ([LICENSE](LICENSE)). Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md).

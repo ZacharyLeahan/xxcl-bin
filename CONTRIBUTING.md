@@ -1,6 +1,6 @@
 # Contributing to XXCL
 
-Contributions are welcome. XXCL is source-available, not open source: by opening a pull request you agree to the contribution terms in [LICENSE](LICENSE).
+Contributions are welcome. XXCL is licensed under the GNU General Public License v3.0. By opening a pull request you agree that your contribution is released under the same license ([LICENSE](LICENSE)).
 
 ## Before you start
 

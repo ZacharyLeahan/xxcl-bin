@@ -61,4 +61,4 @@ XXCL_CAPTURE_FRAME=/tmp/xxcl.bmp XXCL_CAPTURE_FLIP=128 XXCL_CAPTURE_NONBLACK=1 \
 
 ## Lisans
 
-Kaynağı görüntülenebilir, kapalı lisans. Görüntüleme, GitHub üzerinde fork ve katkı serbesttir; yeniden dağıtım ve ticari kullanım izne tabidir. Ayrıntılar [LICENSE](../LICENSE) dosyasında.
+XXCL özgür yazılımdır ve [GNU Genel Kamu Lisansı v3.0](../LICENSE) ile lisanslanmıştır. Kullanabilir, inceleyebilir, değiştirebilir ve dağıtabilirsiniz; dağıtılan her sürümün kaynak koduyla birlikte yine GPL-3.0 altında yayımlanması gerekir.

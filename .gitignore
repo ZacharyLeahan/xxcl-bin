@@ -20,3 +20,17 @@ CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake
 Makefile
+
+# Compiled binaries and build outputs
+a.out
+*.o
+xbe-inspect/xbe-inspect
+
+# Virtual HDD contents (saves, settings) and dumps
+hdd/
+*.log
+*.bmp
+
+# Local tool / desktop state
+.directory
+.superpowers/

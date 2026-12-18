@@ -1,5 +1,49 @@
 # XXCL (Xbox Compatibility Layer)
 
+**English** · [Türkçe](#türkçe)
+
+XXCL is an experimental compatibility layer that runs original Xbox executables (XBE) on Linux. It executes 32-bit x86 guest code natively, maps Xbox kernel calls onto Linux services and models memory-mapped devices (NV2A GPU, APU/DSP) in software.
+
+**Only run XBE files you trust.** Guest code runs in the XXCL process with your user permissions. A separate virtual HDD keeps saves apart but provides no sandbox.
+
+**Status (December 2026):** a retail title boots through its publisher logos and FMV intro to the 640 × 480 title screen, rendered by NV2A command emulation and presented through SDL2. Controller input, general 3D geometry and audible audio output are not done yet. See [STATUS.md](STATUS.md).
+
+### Quick start
+
+Requires a Linux host able to run 32-bit programs, a multilib C++20 compiler, CMake ≥ 3.13 and 32-bit SDL2 development files. Python 3 enables the end-to-end tests.
+
+```bash
+cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build xbe-inspect/build -j"$(nproc)"
+ctest --test-dir xbe-inspect/build --output-on-failure
+
+# Run a self-made test XBE (no game files needed)
+python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.xbe
+./xxcl xbe-inspect/build/night-watch.xbe --run --hdd-root "$(mktemp -d)"
+
+# Run an extracted game directory you own
+./xxcl /path/to/game/default.xbe --run --dvd-root /path/to/game --hdd-root "$(mktemp -d)"
+```
+
+`F1` toggles the diagnostics overlay. `XXCL_TRACE_GPU=1` / `XXCL_TRACE_APU=1` enable device traces. Without `--run`, XXCL only prints XBE header information.
+
+### Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `xxcl` | Launcher script for the built executable |
+| `xbe-inspect/src` | Loader, Xbox kernel exports and device models |
+| `xbe-inspect/tests` | Contract tests and generated-XBE end-to-end tests |
+| `docs/` | Design specs and implementation plans |
+| [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) | Module boundaries and execution model |
+| [SESSION_HANDOFF.md](SESSION_HANDOFF.md) | Reproduction steps and next tasks (Turkish) |
+
+No game files, BIOS/kernel images, saves or dumps are included, and none should be committed. XXCL is not affiliated with Microsoft, Sega or any game publisher.
+
+---
+
+## Türkçe
+
 XXCL, orijinal Xbox yürütülebilir dosyalarını (XBE) Linux üzerinde çalıştıran deneysel bir uyumluluk katmanıdır. 32 bit x86 kodunu doğrudan çalıştırır. Xbox çekirdek çağrılarını Linux hizmetlerine bağlar ve bellek eşlemeli aygıtları yazılımla modeller.
 
 **Yalnızca güvendiğiniz XBE dosyalarını çalıştırın.** Oyun kodu XXCL ile aynı süreçte, sizin kullanıcı izinlerinizle yürütülür. Ayrı bir sanal HDD seçmek kayıtları ayırır. Süreç yalıtımı sağlamaz.
@@ -55,5 +99,4 @@ XXCL_CAPTURE_FRAME=/tmp/xxcl.bmp XXCL_CAPTURE_FLIP=128 XXCL_CAPTURE_NONBLACK=1 \
 
 - Çekirdek ve aygıt davranışlarını ortak arayüzlerde uygulayın. Oyun adına, kimliğine veya gözlenen bir komut adresine özel geçiş eklemeyin.
 - Oyun dosyalarını ve kayıtları depoya eklemeyin. Entegrasyon denemelerinde ayrı bir HDD kökü kullanın.
-- Doğrulanmış değişiklikleri yerel Git geçmişinde saklayın. Uzak depoya gönderme ve kullanıcının çalışmalarını değiştirecek işlemler için kullanıcının yetkisini gözetin.
 - Türkçe ve İngilizce destek hedefini koruyun. [Mimari notu](PROJECT_ARCHITECTURE.md) bileşen sınırlarını, [devir notu](SESSION_HANDOFF.md) tekrarlanabilir kontrol adımlarını anlatır.

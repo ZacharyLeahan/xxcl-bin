@@ -72,6 +72,10 @@ void boundaries() {
     f.write(0x1A20, {0, 0, 0, 0x3f800000});
     f.write(0x1AC0, {0, 0, 0, 0x3f800000});
     f.write(0x1714, {0});
+    f.write(0x1D8C, {1});
+    f.write(0x100, {0xFAB});
+    check(f.graphics.take_finished_buffer() == 1 && !f.graphics.take_finished_buffer(),
+          "software frame method must deliver parameter A exactly once");
     check(f.send(0x1A00, {0}).next_get == 0, "position must not be silently ignored");
     check(f.send(0x17F4, {0}).next_get == 0, "unknown clip state");
     check(f.send(0x1E28, {0}).next_get == 0, "unexpected final combiner state");

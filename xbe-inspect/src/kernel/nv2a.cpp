@@ -1,4 +1,5 @@
 #include "nv2a.hpp"
+#include "mmio.hpp"
 #include "nv2a_graphics.hpp"
 #include "physical_memory.hpp"
 
@@ -24,6 +25,14 @@ static std::atomic<uint32_t> g_nv2a_last_pending_get{0};
 static std::atomic<uint32_t> g_nv2a_last_pending_put{0};
 
 static std::atomic<bool> vblank_pending{false};
+static std::atomic<uint32_t> finished_buffer{UINT32_MAX};
+
+bool nv2a_raise_finished_buffer() {
+    const uint32_t index = finished_buffer.load();
+    if (index == UINT32_MAX || !mmio_raise_frame_finished(index)) return false;
+    finished_buffer.store(UINT32_MAX);
+    return true;
+}
 static std::atomic<uint64_t> draw_count{0}, flip_count{0};
 
 static const char* stop_reason(Nv2aResult result) {
@@ -145,6 +154,10 @@ static void* nv2a_worker_loop(void*) {
                 }
                 last_reported_dma_get = UINT32_MAX;
                 *fifo_dma_get = submission.next_get;
+                if (auto index = graphics->take_finished_buffer()) {
+                    finished_buffer.store(*index);
+                    break;
+                }
                 if (submission.result == Nv2aResult::jump) {
                     if (trace || !get) printf("[NV2A] DMA JUMP 0x%08X -> 0x%08X\n", get, submission.next_get);
                     break;
@@ -194,6 +207,7 @@ bool nv2a_start_worker() {
     if (g_nv2a_running.load()) return true;
     draw_count = 0;
     flip_count = 0;
+    finished_buffer = UINT32_MAX;
     vblank_pending = false;
     g_nv2a_pending_updates.store(0, std::memory_order_relaxed);
     g_nv2a_last_pending_get.store(0, std::memory_order_relaxed);

@@ -76,5 +76,14 @@ int main() {
     if (*master != 0x01000010 || *crtc != 1) return 9;
     *crtc = 1;
     if (*master != 0x10 || *crtc != 0) return 10;
+    *pgraph = 0x44;
+    if (xbe::kernel::mmio_raise_frame_finished(1)) return 11;
+    pgraph[16] = 0x100000;
+    if (!xbe::kernel::mmio_raise_frame_finished(1) || *master != 0x1010 ||
+        *pgraph != 0x100000 || pgraph[0x608 / 4] != 0xFAB ||
+        pgraph[0x1988 / 4] != 1) return 12;
+    if (xbe::kernel::mmio_raise_frame_finished(2)) return 13;
+    *pgraph = 0x100000;
+    if (*master != 0x10 || *pgraph || pgraph[2]) return 14;
     return 0;
 }

@@ -173,6 +173,8 @@ int main(int argc, char* argv[]) {
             const auto ticks = xbe::kernel::interrupt_ticks();
             xbe::kernel::update_tick_count(ticks);
             xbe::kernel::dispatch_due_timers(ticks);
+            if (omega_hdd && xbe::kernel::nv2a_raise_finished_buffer())
+                xbe::kernel::dispatch_interrupt(0x33);
             const auto now = steady_clock::now();
             const bool vblank = now >= next_frame;
             if (vblank) {

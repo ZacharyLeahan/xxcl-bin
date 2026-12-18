@@ -65,6 +65,21 @@ bool mmio_initialize_nv2a() {
     return true;
 }
 
+bool mmio_raise_frame_finished(uint32_t index) {
+    auto* master = reinterpret_cast<volatile uint32_t*>(master_status);
+    auto* graph = reinterpret_cast<volatile uint32_t*>(pgraph_page);
+    if (!(master[16] & 1) || !(graph[0x140 / 4] & 0x100000) || graph[0x100 / 4]) return false;
+    auto* page = reinterpret_cast<void*>(pgraph_page);
+    if (mprotect(page, controller_page_size, PROT_READ | PROT_WRITE)) return false;
+    graph[0x1A88 / 4] = index;
+    graph[0x704 / 4] = 0x100; // trapped method
+    graph[0x708 / 4] = 0xFAB;
+    graph[0x108 / 4] = 2; // data error handled by the guest software method dispatcher
+    graph[0x100 / 4] = 0x100000;
+    *master = *master | 0x1000;
+    return mprotect(page, controller_page_size, PROT_READ) == 0;
+}
+
 bool mmio_raise_vblank() {
     auto* master = reinterpret_cast<volatile uint32_t*>(master_status);
     auto* status = reinterpret_cast<volatile uint32_t*>(crtc_status);
@@ -114,6 +129,11 @@ bool mmio_complete_write(ucontext_t* context) {
     if (pending_write == pfifo_page + 0x100 || pending_write == pgraph_page + 0x100) {
         auto* status = reinterpret_cast<volatile uint32_t*>(pending_write);
         *status = prior_status & ~*status;
+        if (pending_write == pgraph_page + 0x100 && !*status) {
+            auto* master = reinterpret_cast<volatile uint32_t*>(master_status);
+            *master = *master & ~0x1000u;
+            *reinterpret_cast<volatile uint32_t*>(pgraph_page + 0x108) = 0;
+        }
     } else if (pending_write == crtc_status) {
         auto* status = reinterpret_cast<volatile uint32_t*>(crtc_status);
         auto* master = reinterpret_cast<volatile uint32_t*>(master_status);

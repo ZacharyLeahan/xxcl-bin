@@ -155,6 +155,12 @@ Nv2aResult Nv2aGraphics::execute(const Nv2aMemory& memory, const Nv2aMethodPacke
 
     if (classes_[sub] == kelvin) {
         const auto value = packet.payload.front();
+        if (packet.method == 0x100 && packet.method_count == 1 && value == 0xFAB) {
+            // XODK queues the back buffer through a software method after FLIP.
+            if (finished_buffer_) return Nv2aResult::incomplete;
+            finished_buffer_ = kelvin_[0x1D8C / 4];
+            return Nv2aResult::executed;
+        }
         if (packet.method == 0x12C && packet.method_count == 1) { // FLIP_INCREMENT_WRITE
             const auto modulo = kelvin_[0x128 / 4];
             if (modulo < 2 || modulo > 7) return Nv2aResult::invalid;

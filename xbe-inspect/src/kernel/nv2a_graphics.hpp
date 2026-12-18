@@ -4,6 +4,7 @@
 #include "nv2a_blit.hpp"
 
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace xbe::kernel {
@@ -48,6 +49,11 @@ public:
     Nv2aSubmission step(const Nv2aMemory& memory, const Nv2aDmaObjectWords& dma,
                         uint32_t get, uint32_t put);
     Nv2aFrame take_frame();
+    std::optional<uint32_t> take_finished_buffer() {
+        auto value = finished_buffer_;
+        finished_buffer_.reset();
+        return value;
+    }
     uint64_t color_clears() const { return color_clears_; }
     uint64_t depth_clears() const { return depth_clears_; }
     uint64_t draws() const { return draws_; }
@@ -78,6 +84,7 @@ private:
     uint64_t draws_ = 0;
     uint64_t flips_ = 0;
     Nv2aFrame frame_;
+    std::optional<uint32_t> finished_buffer_;
     uint64_t color_clears_ = 0;
     uint64_t depth_clears_ = 0;
     uint64_t releases_ = 0;

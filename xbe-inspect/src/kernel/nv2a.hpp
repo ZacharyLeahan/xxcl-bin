@@ -60,6 +60,7 @@ struct Nv2aDebugStats {
 struct Nv2aFrame;
 Nv2aFrame nv2a_take_frame();
 void nv2a_vblank();
+bool nv2a_raise_finished_buffer();
 bool nv2a_init_mmio();
 bool nv2a_start_worker();
 void nv2a_stop_worker();

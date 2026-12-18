@@ -21,6 +21,33 @@ Use the PE before conversion and the LLD map from that same link. Without symbol
 
 In interactive mode try `omega-pc`, `p/x $pc`, `omega-threads`, `x/12wx $esp`, `continue` and `quit`. Ctrl+J sends a line feed if Enter is ignored. The interactive terminal is unrecorded and its exit status describes QEMU. Native source files are absent from the image. GDB may report missing source files or incomplete thread support. XXCL handles deliberate SIGSEGV faults. GDB can intercept graphics MMIO single-step SIGTRAP events later in startup. Use the plain startup probe for that path.
 
+## Live Windows window, controller and GDB
+
+Use the same variables as above, including the matching PE and linker map. Install Python with Tk, the QEMU Windows build with the SDL display backend and a matching live-enabled linux-test-runtime from this branch. The VM requires the standard VGA device at PCI slot 2. Keep the launcher running.
+
+```powershell
+python -B xbe-inspect/omega_live.py $Zip $Sha256 ./live-001 @opts
+```
+
+The SDL window shows the guest framebuffer. Click it to give Kodi focus. A second window shows the input device, frame and draw counts, a debugger console and a command line. It can take a while to reach Home under software CPU translation. Closing the debugger panel ends the VM and discards guest changes. Closing the SDL window also ends the VM. Session details and the private console log remain in the output directory.
+
+| Function | Windows XInput | Keyboard |
+|---|---|---|
+| Move | D-pad or left stick | Arrows |
+| Select / back | A / B | Enter / Backspace or Escape |
+| X / Y | X / Y | X / Y |
+| White / black | Left / right bumper | Q / E |
+| Start / back button | Start / View | Space / Tab |
+
+The launcher polls for one XInput controller, including after startup. Only the focused Kodi window receives gameplay input. Navigation repeats while held. If Windows only shows a paired device, check the panel for an active XInput slot. The bridge sends digital presses over a separate local named pipe. It redirects one verified i386 call from CInputManager::Process to an XXCL input provider in the mapped copy, builds CKey with Kodi's own constructor and leaves action handling to Kodi. This bypasses guest USB and the physical joystick sampler. It cannot test actual Xbox USB behavior, analog pressure, rumble or hold durations. The on-disk XBE, ZIP and ordinary probes stay unchanged.
+
+1. At Home, use F12 in the Kodi window or **Pause / attach** in the panel. Wait for the GDB prompt.
+2. Use **Threads**, `thread N`, **Registers** or `omega-threads`. The initial thread may be in the Linux host loop. The panel resolves guest PCs against your map.
+3. Use **Next key**, refocus Kodi, then press Down. The temporary breakpoint stops in Kodi's OnKey handler. Inspect the registers and disassembly.
+4. **Resume / detach** returns to normal navigation and clears temporary debugger state. Use this button to finish the session with GDB. The live configuration passes single-step traps to the MMIO handler and restores normal trap handling before detaching.
+
+Use `symbol OnKey` to list linker names, `break-at NAME` with a unique name, `continue` to run to a breakpoint and `resolve 0xADDRESS` to translate a guest PC. The command field also accepts GDB commands. The linker map provides function offsets, not source lines. No remote debugger port is exposed. This mode is for trusted local debugging and has no certification timeout. Rendering errors, stalls and crashes are possible. A paused guest can queue input, so release controls before resuming.
+
 ## Inspecting rendered frames
 
 Without a breakpoint the VM waits up to 90 guest seconds for the first nonblack guest frame at or beyond the requested flip. The default is 1, which can be the splash. The runner stops XXCL after capture and saves guest.bmp, console.log and report.json. Exit 137 with stopped_after_capture indicates an intentional capture stop. An unmarked 137, missing image, GPU block, crash or firmware exit fails the probe. Check captured_flip because the display thread can skip intermediate frames.

@@ -99,7 +99,7 @@ end
 """
 
 
-def overlay(hdd, command, pc):
+def overlay(hdd, command, pc, debugger=GDB):
     buf = bytearray()
 
     def add(path, mode, data=b''):
@@ -112,7 +112,7 @@ def overlay(hdd, command, pc):
         buf.extend(bytes(-len(buf) % 4))
 
     add('init', 0o100755, INIT.replace('@COMMAND@', command).encode())
-    add('debug.gdb', 0o100644, GDB.replace('@PC@', hex(pc)).encode())
+    add('debug.gdb', 0o100644, debugger.replace('@PC@', hex(pc)).encode())
     add('hdd', 0o40755)
     for p in sorted(hdd.rglob('*')):
         name = p.relative_to(hdd.parent).as_posix()

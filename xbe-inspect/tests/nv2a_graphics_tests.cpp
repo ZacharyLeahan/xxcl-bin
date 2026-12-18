@@ -224,6 +224,13 @@ void sampling() {
 }
 
 void inline_draw() {
+    const std::array<uint32_t, 2> coverage{0xFF800100, 0x40201008};
+    Nv2aTexture glyph{TextureFormat::alpha8, 4, 2, coverage, false};
+    check(glyph.word_count() == 2 && glyph.texel(0, 1) == 0x80FFFFFF &&
+          glyph.texel(2, 0) == 0x08FFFFFF && glyph.texel(3, 1) == 0x40FFFFFF,
+          "swizzled alpha glyph coverage");
+    glyph.data = glyph.data.first(1);
+    check(glyph.texel(2, 0) == 0, "short glyph atlas");
     Fixture f;
     f.setup();
     f.write(0x184, {2});

@@ -8,7 +8,7 @@ namespace xbe::kernel {
 
 enum class TextureFormat : uint8_t {
     argb = 0x06, xrgb = 0x07, dxt1 = 0x0C, dxt3 = 0x0E, dxt5 = 0x0F,
-    linear_argb = 0x12, linear_xrgb = 0x1E
+    linear_argb = 0x12, alpha8 = 0x19, linear_xrgb = 0x1E
 };
 
 struct Nv2aTexture {

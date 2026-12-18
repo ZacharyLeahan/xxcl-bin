@@ -51,6 +51,7 @@ size_t Nv2aTexture::word_count() const {
     if (!width || !height || width > 4096 || height > 4096) return 0;
     if (!pitched() && (!std::has_single_bit(width) || !std::has_single_bit(height))) return 0;
     switch (format) {
+    case TextureFormat::alpha8: return (width * height + 3) / 4;
     case TextureFormat::linear_argb:
     case TextureFormat::linear_xrgb:
         return stride >= width && stride <= 0xFFFF / 4 ? (height - 1) * stride + width : 0;
@@ -87,6 +88,11 @@ uint32_t Nv2aTexture::texel(uint32_t x, uint32_t y) const {
     const uint32_t side = std::min(width, height);
     const uint32_t mask = side - 1;
     const uint32_t offset = ((x | y) & ~mask) * side + spread(x & mask) + 2 * spread(y & mask);
+    if (format == TextureFormat::alpha8) {
+        if (offset / 4 >= data.size()) return 0;
+        const uint32_t alpha = (data[offset / 4] >> (8 * (offset % 4))) & 255;
+        return (alpha << 24) | 0xFFFFFF;
+    }
     if (offset >= data.size()) return 0;
     return data[offset] | (format == TextureFormat::xrgb ? 0xFF000000 : 0);
 }

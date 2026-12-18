@@ -23,6 +23,12 @@ class SymbolTest(unittest.TestCase):
         self.assertFalse(read_console({}, failed, None, None))
         self.assertFalse(read_console(report, failed.replace('0', '137'), None, None))
         self.assertEqual(report['guest_exit'], 137)
+        capture = ('XXCL_START\nXXCL_CAPTURE_STOP\nGUEST_EXIT=137\n'
+                   '[VIDEO] Captured guest surface 640x480 at /tmp/guest.bmp (flip 7)\nXXCL_DONE\n')
+        self.assertTrue(read_console(report, capture, None, None))
+        self.assertTrue(report['stopped_after_capture'])
+        self.assertEqual(report['captured_flip'], 7)
+        self.assertFalse(read_console({}, capture.replace('XXCL_CAPTURE_STOP', ''), None, None))
 
     def test_exact_code(self):
         pe = bytearray(1024)

@@ -9,7 +9,9 @@ import json
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
+import zlib
 
 from omega_probe import stage
 from symbolize import base_entry, resolve, symbols
@@ -143,6 +145,10 @@ def read_console(report, log, index, breakpoint_pc):
         report['guest_exit'] = int(guest[1])
         if not breakpoint_pc and report['guest_exit'] == 137 and 'XXCL_CAPTURE_STOP' in log.splitlines():
             marker = 'XXCL_CAPTURE_STOP'
+            report['stopped_after_capture'] = True
+    capture = re.search(r'Captured guest surface (\d+)x(\d+) at /tmp/guest\.bmp \(flip (\d+)\)', log)
+    if capture:
+        report['width'], report['height'], report['captured_flip'] = map(int, capture.groups())
     report['diagnostics'] = list(dict.fromkeys(
         line for line in log.splitlines() if any(key in line for key in
         ('[NV2A] blocked', '[CRASH]', 'system halted', 'Trace limit exceeded'))))[:12]
@@ -220,11 +226,15 @@ def main():
             report['queued'] = [line for line in log.splitlines() if '[NV2A] queued' in line][:20]
             try:
                 frame = gzip.decompress(base64.b64decode((out/'frame.b64').read_bytes()))
-                if not frame.startswith(b'BM'):
-                    raise ValueError('Missing guest BMP')
+                if len(frame) < 54 or not frame.startswith(b'BM'):
+                    raise ValueError('Missing or truncated guest BMP')
+                if (struct.unpack_from('<I', frame, 2)[0] != len(frame)
+                        or struct.unpack_from('<ii', frame, 18) != (report.get('width'), report.get('height'))
+                        or report.get('captured_flip', -1) < args.flip):
+                    raise ValueError('Guest frame differs from capture log')
                 (out/'guest.bmp').write_bytes(frame)
                 report['frame_sha256'] = hashlib.sha256(frame).hexdigest()
-            except (OSError, EOFError, ValueError, binascii.Error) as error:
+            except (OSError, EOFError, ValueError, binascii.Error, zlib.error) as error:
                 report['frame_error'] = str(error)
                 passed = False
         ok = ok and passed

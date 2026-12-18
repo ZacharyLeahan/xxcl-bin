@@ -1,4 +1,5 @@
 #include "mm.hpp"
+#include "nv2a.hpp"
 #include "../kernel.hpp"
 #include "guest_dma_memory.hpp"
 #include "physical_memory.hpp"
@@ -53,6 +54,17 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmClaimGpuInstanceMemory(
     uint32_t* AllocationType
 ) {
     xbe::record_kernel_call(168);
+    // Query the reserved GPU instance area. The driver accesses the same
+    // bytes through PRAMIN + offset, so never allocate a second buffer.
+    if (NumberOfBytes == UINT32_MAX) {
+        constexpr uint32_t offset = 0x10000;
+        auto* const region = reinterpret_cast<void*>(nv2a_ramin_base_address + offset);
+        static const auto physical = physical_memory_register(
+            region, 0x10000, 4096, 0x03ff0000, 0x03ffffff);
+        if (!physical) return nullptr;
+        if (AllocationType) *AllocationType = offset;
+        return region;
+    }
     if (!NumberOfBytes || NumberOfBytes > UINT32_MAX - 4095) return nullptr;
 
     void* ptr = nullptr;

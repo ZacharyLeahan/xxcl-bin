@@ -4,6 +4,7 @@
 #include "../src/kernel/mm.hpp"
 #include "../src/kernel/ex.hpp"
 #include "../src/kernel/hal.hpp"
+#include "../src/kernel/nv2a.hpp"
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,15 @@ using namespace xbe::kernel;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::abort(); } } while (0)
 
 int main() {
+    CHECK(nv2a_init_mmio());
+    CHECK(*reinterpret_cast<volatile uint32_t*>(0xfd680500) == 0xe01);
+    CHECK((*reinterpret_cast<volatile uint32_t*>(0xfd100200) & 3) == 3);
+    uint32_t reserved = 0;
+    auto* instance = xbox_MmClaimGpuInstanceMemory(UINT32_MAX, &reserved);
+    CHECK(instance && reserved == 0x10000 && xbox_MmGetPhysicalAddress(instance) == 0x03ff0000);
+    CHECK(instance == xbox_MmClaimGpuInstanceMemory(UINT32_MAX, nullptr));
+    *static_cast<uint32_t*>(instance) = 0x12345678;
+    CHECK(*reinterpret_cast<volatile uint32_t*>(nv2a_ramin_base_address + reserved) == 0x12345678);
     uint32_t mode = 0;
     CHECK(!xbox_AvSendTVEncoderOption(nullptr, 6, 0, &mode) && mode == 0x101);
     uint32_t pll = 0;

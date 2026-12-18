@@ -224,6 +224,10 @@ bool nv2a_init_mmio() {
     } else {
         // No runout entries are queued by the synchronous puller.
         *reinterpret_cast<volatile uint32_t*>(0xFD002400) = 1u << 4;
+        // Boot firmware normally programs a 233 MHz core and four memory
+        // partitions. XODK reads both before setting PTIMER and the FIFO.
+        *reinterpret_cast<volatile uint32_t*>(0xFD680500) = (14u << 8) | 1u;
+        *reinterpret_cast<volatile uint32_t*>(0xFD100200) = 3u;
         printf("[NV2A] NV2A MMIO sahte donanim alani (0xFD000000 - 16MB) basariyla eslendi.\n");
         return true;
     }

@@ -69,6 +69,10 @@ void boundaries() {
     f.setup();
     f.write(0x1E20, {0x11223344, 0x55667788});
     f.write(0x17F8, {0});
+    f.write(0x1A20, {0, 0, 0, 0x3f800000});
+    f.write(0x1AC0, {0, 0, 0, 0x3f800000});
+    f.write(0x1714, {0});
+    check(f.send(0x1A00, {0}).next_get == 0, "position must not be silently ignored");
     check(f.send(0x17F4, {0}).next_get == 0, "unknown clip state");
     check(f.send(0x1E28, {0}).next_get == 0, "unexpected final combiner state");
     check(f.send(0x2000 | 0x1D90, {42}).next_get == 0, "binding leaked across subchannels");

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 namespace xbe::kernel {
@@ -36,6 +38,7 @@ bool state_method(uint32_t method) {
            (method >= 0x17BC && method <= 0x17C4) ||
            method == 0x17F8 || // NV097_SET_SHADER_CLIP_PLANE_MODE
            (method >= 0x1940 && method <= 0x197C) ||
+           (method >= 0x1A10 && method <= 0x1AFC) || // constant vertex attributes 1..15
            (method >= 0x1B00 && method <= 0x1BFC) || // texture stages
            method == semaphore_offset ||
            (method >= 0x1D78 && method <= 0x1D84) ||
@@ -162,6 +165,19 @@ Nv2aResult Nv2aGraphics::execute(const Nv2aMemory& memory, const Nv2aMethodPacke
                 ? Nv2aResult::incomplete : Nv2aResult::executed;
         }
         if (packet.method == 0x17FC && packet.method_count == 1) { // SET_BEGIN_END
+            if (std::getenv("XXCL_TRACE_DRAW") && !draws_) {
+                std::printf("[DRAW] begin/end=%u primitive=%u words=%zu\n", value, primitive_, inline_words_.size());
+                if (!value) {
+                    for (unsigned method : {0x200,0x204,0x208,0x20c,0x210,0x304,0x30c,0x32c,0x344,0x348,
+                            0x350,0x358,0x1b00,0x1b04,0x1b0c,0x1b10,0x1b14,0x1b1c,0x1e94,0x1e98}) {
+                        std::printf("[DRAW] %04X=%08X\n", method, kelvin_[method/4]);
+                    }
+                    for (unsigned i = 0; i < 16; ++i)
+                        std::printf("[DRAW] attr%u=%08X\n", i, kelvin_[0x1760/4+i]);
+                    for (size_t i = 0; i < inline_words_.size() && i < 48; ++i)
+                        std::printf("[DRAW] v%zu=%08X %g\n", i, inline_words_[i], std::bit_cast<float>(inline_words_[i]));
+                }
+            }
             if ((value == 6 || value == 8 || value == 9) && !primitive_) {
                 vertex_count_ = 0;
                 inline_words_.clear();
@@ -203,7 +219,7 @@ Nv2aResult Nv2aGraphics::execute(const Nv2aMemory& memory, const Nv2aMethodPacke
             terminal = i + 1 == packet.payload.size() &&
                 (method == clear_surface || method == semaphore_release);
             if (!terminal && !state_method(method) && method != 0x100 && method != 0x110 &&
-                method != 0x1710) {
+                method != 0x1710 && method != 0x1714) { // No vertex cache to invalidate.
                 return Nv2aResult::unsupported;
             }
         } else if (!auxiliary_state(classes_[sub], method)) {

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run a private Omega ZIP in a disposable, offline Linux XXCL VM."""
 import argparse
+import base64
+import binascii
 import gzip
 import hashlib
 import json
@@ -31,10 +33,17 @@ poweroff -f
 """
 
 PROBE = """
+export XXCL_TRACE_DRAW=1
+export XXCL_CAPTURE_FRAME=/tmp/guest.bmp XXCL_CAPTURE_NONBLACK=1 XXCL_CAPTURE_FLIP=@FLIP@
 timeout -s KILL 90 "$@" >/tmp/log 2>&1 &
 pid=$!
 while kill -0 $pid 2>/dev/null; do
     sleep 1
+    if grep -q 'blocked GET=.*reason=unsupported' /tmp/log; then
+        echo 'Stopped at unsupported GPU packet'
+        kill -9 $pid
+        break
+    fi
     if [ $(stat -c %s /tmp/log) -gt 33554432 ]; then
         echo "Trace limit exceeded"
         kill -9 $pid
@@ -44,9 +53,15 @@ done
 wait $pid
 echo "GUEST_EXIT=$?"
 head -n 24 /tmp/log
+grep -F '[DRAW]' /tmp/log | head -n 90
+grep -E 'queued GET|Captured guest surface' /tmp/log | head -n 22
 grep -E 'blocked GET|DMA JUMP|GUEST_EXIT|HalReturnToFirmware|Unable to create GUI' /tmp/log | tail -n 20
 grep -Ei 'failed|error|unsupported|assert|fatal|crash|EIP=' /tmp/log | tail -n 40
 tail -n 100 /tmp/log
+if [ -s /tmp/guest.bmp ]; then
+    stty -F /dev/ttyS1 115200 raw
+    gzip -c /tmp/guest.bmp | base64 >/dev/ttyS1
+fi
 """
 
 GDB = r"""
@@ -137,6 +152,7 @@ def main():
         parser.add_argument('--'+key, type=Path, required=key in ('runtime', 'qemu'))
     parser.add_argument('--break-at', help='LLD symbol, entry or hex XBE address')
     parser.add_argument('--interactive', action='store_true')
+    parser.add_argument('--flip', type=int, default=1, help='First eligible guest frame number')
     args = parser.parse_args()
     if bool(args.pe) != bool(args.map):
         parser.error('Use --pe and --map together')
@@ -157,7 +173,9 @@ def main():
         if len(matches) != 1:
             parser.error('Expected one matching symbol in --pe and --map')
         pc = matches[0]
-    command = PROBE
+    if args.flip < 0:
+        parser.error('Expected a nonnegative flip number')
+    command = PROBE.replace('@FLIP@', str(args.flip))
     if args.interactive or args.break_at:
         print(f'Breakpoint {target} at {pc:#x}', flush=True)
         mode = '' if args.interactive else '-batch'
@@ -173,7 +191,11 @@ def main():
             '-serial', 'stdio' if args.interactive else 'file:console.log',
             '-kernel', str((args.runtime/'vmlinuz').resolve()), '-initrd', 'initrd',
             '-append', 'console=ttyS0,115200 quiet loglevel=3 rdinit=/init panic=1 ia32_emulation=on']
-    report.update(runtime=sums, target=target if command != PROBE else None)
+    probe = not (args.interactive or args.break_at)
+    if probe:
+        cmd += ['-serial', 'file:frame.b64']
+        report['minimum_flip'] = args.flip
+    report.update(runtime=sums, target=None if probe else target)
     try:
         result = subprocess.run(cmd, cwd=out, timeout=None if args.interactive else 280)
         report['qemu_exit'] = result.returncode
@@ -186,6 +208,17 @@ def main():
         console = out/'console.log'
         log = console.read_text(errors='replace') if console.exists() else ''
         passed = read_console(report, log, index, pc if args.break_at else None)
+        if probe:
+            report['queued'] = [line for line in log.splitlines() if '[NV2A] queued' in line][:20]
+            try:
+                frame = gzip.decompress(base64.b64decode((out/'frame.b64').read_bytes()))
+                if not frame.startswith(b'BM'):
+                    raise ValueError('Missing guest BMP')
+                (out/'guest.bmp').write_bytes(frame)
+                report['frame_sha256'] = hashlib.sha256(frame).hexdigest()
+            except (OSError, EOFError, ValueError, binascii.Error) as error:
+                report['frame_error'] = str(error)
+                passed = False
         ok = ok and passed
     else:
         report['executed'] = None  # interactive terminal is not recorded

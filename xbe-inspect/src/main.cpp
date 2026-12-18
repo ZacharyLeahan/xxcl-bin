@@ -161,7 +161,8 @@ int main(int argc, char* argv[]) {
         if (omega_hdd) xbe::kernel::enable_direct_dma();
         if (!xbe::kernel::nv2a_init_mmio()) return 1;
         if (!xbe::kernel::hal_init_mmio()) return 1;
-        if (!xbe::video::video_init_window(640, 480) || !xbe::kernel::nv2a_start_worker()) return 1;
+        if (!xbe::video::video_init_window(omega_hdd ? 720 : 640, 480) ||
+            !xbe::kernel::nv2a_start_worker()) return 1;
         if (!xbe::load_and_run(res, filepath)) {
             xbe::kernel::nv2a_stop_worker();
             return 1;

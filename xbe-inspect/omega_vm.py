@@ -13,7 +13,7 @@ import struct
 import subprocess
 import zlib
 
-from omega_probe import stage
+from omega_probe import compare, stage
 from symbolize import base_entry, resolve, symbols
 
 INIT = """#!/bin/busybox sh
@@ -167,7 +167,13 @@ def main():
     parser.add_argument('--break-at', help='LLD symbol, entry or hex XBE address')
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--flip', type=int, default=1, help='First eligible guest frame number')
+    parser.add_argument('--reference', type=Path, help='Compare a private known-good frame with Pillow')
+    parser.add_argument('--max-mae', type=float, default=8.0)
     args = parser.parse_args()
+    if args.reference and (args.interactive or args.break_at or not args.reference.is_file()):
+        parser.error('Supply an existing reference only for a frame capture')
+    if not 0 <= args.max_mae <= 255:
+        parser.error('Expected RGB error threshold between 0 and 255')
     if bool(args.pe) != bool(args.map):
         parser.error('Use --pe and --map together')
     root, sums = runtime(args.runtime)
@@ -234,7 +240,15 @@ def main():
                     raise ValueError('Guest frame differs from capture log')
                 (out/'guest.bmp').write_bytes(frame)
                 report['frame_sha256'] = hashlib.sha256(frame).hexdigest()
-            except (OSError, EOFError, ValueError, binascii.Error, zlib.error) as error:
+                if args.reference:
+                    report['reference_sha256'] = hashlib.sha256(args.reference.read_bytes()).hexdigest()
+                    report['max_mae'] = args.max_mae
+                    report['mae'] = compare(out/'guest.bmp', args.reference, out,
+                                            (report['width'], report['height']))
+                    if report['mae'] > args.max_mae:
+                        report['failures'].append('Reference frame mismatch')
+                        passed = False
+            except (ImportError, OSError, EOFError, ValueError, binascii.Error, zlib.error) as error:
                 report['frame_error'] = str(error)
                 passed = False
         ok = ok and passed

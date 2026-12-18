@@ -14,13 +14,22 @@ $opts = @('--runtime', $Runtime, '--qemu', $QemuExe, '--pe', $PE, '--map', $MapF
 python -B xbe-inspect/omega_vm.py $Zip $Sha256 ./window-test @opts --break-at _SDL_CreateWindow
 python -B xbe-inspect/omega_vm.py $Zip $Sha256 ./main-test @opts --break-at _main --interactive
 python -B xbe-inspect/omega_vm.py $Zip $Sha256 ./startup-test @opts
+python -B xbe-inspect/omega_vm.py $Zip $Sha256 ./later-test @opts --flip 5 --reference $HomePng
 ```
 
 Use the PE before conversion and the LLD map from that same link. Without symbols omit both options and use `--break-at entry` or a hexadecimal address such as `--break-at 0x123456`. The runner stops in the loader after mapping the XBE, then installs the temporary guest breakpoint. Batch success at a breakpoint only confirms that instruction was reached. Inspect console.log for registers and instructions and report.json for symbol offsets. The output folder contains a full private copy of the staged title. Only the temporary VM sees guest writes.
 
 In interactive mode try `omega-pc`, `p/x $pc`, `omega-threads`, `x/12wx $esp`, `continue` and `quit`. Ctrl+J sends a line feed if Enter is ignored. The interactive terminal is unrecorded and its exit status describes QEMU. Native source files are absent from the image. GDB may report missing source files or incomplete thread support. XXCL handles deliberate SIGSEGV faults. GDB can intercept graphics MMIO single-step SIGTRAP events later in startup. Use the plain startup probe for that path.
 
-Without a breakpoint the runner limits execution to 90 guest seconds and collects selected diagnostics. A timeout, blocked GPU command, crash, or firmware exit warrants investigation. Even a clean exit cannot establish that Kodi rendered Home. The CLI and STI handlers skip privileged operations without implementing interrupt exclusion. Omega HDD mode uses a KSEG0 mirror for contiguous memory so FIFO jumps agree with the physical allocation. Final combiner constants are stored as register state. Complete rendering remains unverified.
+## Inspecting rendered frames
+
+Without a breakpoint the VM waits up to 90 guest seconds for the first nonblack guest frame at or beyond the requested flip. The default is 1, which can be the splash. The runner stops XXCL after capture and saves guest.bmp, console.log and report.json. Exit 137 with stopped_after_capture indicates an intentional capture stop. An unmarked 137, missing image, GPU block, crash or firmware exit fails the probe. Check captured_flip because the display thread can skip intermediate frames.
+
+Use a later flip and a private reference from the same build and startup state. The optional --reference comparison needs Pillow. It resizes the reference to the captured dimensions and writes difference.png. The default --max-mae 8 bounds mean absolute RGB error on a scale from 0 to 255. Inspect menu lettering, highlight, icons and background visually too. A small missing label may barely change the full-screen mean. A passing capture only covers the time up to that frame.
+
+On a stalled draw inspect the [DRAW] lines for the first rejected primitive, attributes, texture format and sample vertex data. The [NV2A] lines show the blocked GET and queued methods. The reader stops at the fault without skipping unknown commands. These traces and the frames can contain private data.
+
+The CLI and STI handlers skip privileged operations without implementing interrupt exclusion. Omega HDD mode uses a KSEG0 mirror for contiguous memory so FIFO jumps agree with the physical allocation. The software renderer supports selected 2D draw formats. It does not implement arbitrary NV2A shaders.
 
 ## Build
 

@@ -219,7 +219,7 @@ bool video_init_window(int width, int height) {
     g_last_frame = std::chrono::steady_clock::now();
     g_fps_sample_start = g_last_frame;
 
-    printf("[VIDEO] *** TEBRIKLER! HOST PENCERESI (640x480) BASARIYLA ACILDI! ***\n");
+    printf("[VIDEO] Host window ready (%dx%d)\n", width, height);
     return true;
 }
 

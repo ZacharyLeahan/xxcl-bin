@@ -75,11 +75,11 @@ def stage(archive, expected, out):
                 missing=sorted(set(imports)-registered), executed=False)
 
 
-def compare(frame, reference, out):
+def compare(frame, reference, out, size=(640, 480)):
     from PIL import Image, ImageChops, ImageStat
     def load(path):
         with Image.open(path) as im:
-            return im.convert('RGB').resize((640, 480), Image.Resampling.BOX)
+            return im.convert('RGB').resize(size, Image.Resampling.BOX)
     target, baseline = load(frame), load(reference)
     if min(max(ImageStat.Stat(im).stddev) for im in (target, baseline)) < 12:
         raise ValueError('Insufficient image detail')

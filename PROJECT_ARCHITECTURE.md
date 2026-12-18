@@ -50,4 +50,21 @@ The loader traps writes to selected protected pages and single-steps the origina
 
 ## Verification
 
-See [README](README.md) for build and launch commands and [STATUS](STATUS.md) for the current integration boundary. Tests use constructed memory, original guest instructions and temporary files. The first-frame test exercises actual XBE loading, native CPU execution, DMA, PFIFO, graphics, SDL presentation and pixel readback. Keep game data, extracted buffers and generated XBE images out of Git.
+See [README](README.md) for build and launch commands and [STATUS](STATUS.md) for the current integration boundary. Tests use constructed memory, original guest instructions and temporary files. Keep game data, extracted buffers and generated XBE images out of Git.
+
+| Test (`xbe-inspect/tests`) | Covers |
+| --- | --- |
+| `kernel_runtime_tests` | Threads, handles, dispatcher objects, time and unwinding |
+| `memory_contract_tests`, `physical_memory_contract_tests` | Virtual and physical memory services, DMA mappings |
+| `io_contract_tests`, `vfs_contract_tests` | Path resolution, file and device requests |
+| `mmio_contract_tests` | Trapped register writes and interrupt status |
+| `apu_contract_tests`, `apu_dsp_contract_tests`, `apu_dsp_dma_contract_tests` | APU queues, DSP opcodes and SGE DMA |
+| `nv2a_contract_tests`, `nv2a_graphics_tests` | PFIFO, RAMHT, DMA objects, clears, drawing and textures |
+| `first_frame.py` | Generated XBE end to end: native CPU, DMA, PFIFO, graphics, SDL presentation and pixel readback |
+| `loader_contract.py` | Retail and debug headers, large import tables, malformed sections |
+
+C++ tests link `xxcl_core` directly. The Python tests run only when CMake finds Python 3. Add new contract tests to the test list in `xbe-inspect/CMakeLists.txt`.
+
+## Repository hygiene
+
+Only source, tests and documentation are tracked. Local debugging scratch, build trees, virtual HDD contents and captures are ignored. The project is source-available under the terms in [LICENSE](LICENSE). Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md).

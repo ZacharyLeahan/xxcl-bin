@@ -1,10 +1,22 @@
-# XXCL oturum devri
+# XXCL session handoff
 
-Güncel hedef, doğrulanan başlık ekranından kontrol edilebilir bir menüye ilerlemek. Kullanıcı kararları kendiliğinden alarak ilerlemeyi, sade Türkçe açıklamaları ve modüler, genel çözümleri tercih ediyor. Önce `git status --short --branch` ve `git log -5 --oneline` ile mevcut durumu kontrol edin.
+The current goal is to move from the verified title screen to a controllable menu. Prefer general, modular fixes in shared kernel and device code. Start by checking the state with `git status --short --branch` and `git log -5 --oneline`.
 
-## Tekrarlama
+## Repository state (18 December 2026)
 
-[README](README.md) derleme ve bağımsız XBE denemesini anlatıyor. `ctest --test-dir xbe-inspect/build --output-on-failure` ile testleri çalıştırın. Entegrasyon için yalnızca güvenilir yerel XBE kullanın.
+- `main` contains the NV2A/SDL rendering path, the title-screen checkpoint and the public-release cleanup (license, contributing guide, docs).
+- Branch `dsp-movec-modifier` keeps commit `f2db393` (DSP `MOVEC` between modifier registers). It was written on top of `6a7a27b` and was not merged into `main`, because it conflicts with the later `apu_dsp.cpp` changes. Re-apply it by hand when DSP work resumes.
+- Local debugging scratch (gdb scripts, patch scripts, logs, dumps) is intentionally untracked. Keep it out of Git.
+
+## Reproduce
+
+Build and run the tests as described in the [README](README.md):
+
+```bash
+ctest --test-dir xbe-inspect/build --output-on-failure
+```
+
+For integration runs, use only a trusted local XBE and a fresh HDD:
 
 ```bash
 XBE="/path/to/game/default.xbe"
@@ -16,19 +28,19 @@ SDL_VIDEODRIVER=dummy XXCL_CAPTURE_NONBLACK=1 \
 grep -E 'Captured|blocked|draws=|CRASH|UNIMPLEMENTED' "$HDD/session.log" | tail -12
 ```
 
-Bu örnekteki çizim sayısı *Sega GT 2002* Avrupa sürümünün girişinden sonraki görüntüyü hedefliyor. Tam zamanı garanti etmez. Yakalama yürütmeyi sonlandırmaz. `timeout` dönüşü 124 olduğunda günlük ve görüntüyü ayrıca inceleyin. `XXCL_CAPTURE_FLIP=55` ile, çizim sınırını kaldırarak daha kısa bir açılış denemesi yapılabilir.
+The draw count in this example targets the frame after the *Sega GT 2002* (PAL) intro. It does not guarantee exact timing. Capturing does not stop execution, so a `timeout` exit code of 124 is expected: inspect the log and image separately. For a shorter boot check, drop the draw limit and use `XXCL_CAPTURE_FLIP=55`.
 
-## Sıradaki adımlar
+## Next steps
 
-1. USB0 OHCI denetleyicisinin HCCA adresi, IRQ1 bağlantısı ve kontrol listesi gerçek açılışta yazılıyor. Kumanda için kök port değişimi, cihaz tanımlayıcıları, aktarım tamamlama ve giriş raporlarını bağımsız testlerle doğrulayın.
-2. Otomatik demo çizimleri için `SET_TEXTURE_MATRIX_ENABLE`, ışık ayarları, vertex dizileri ve `ARRAY_ELEMENT16` zincirini izleyin. Geometri ve kamera dönüşümü uygulanmadan çizimi tamamlanmış saymayın.
-3. DSP çalışmasını `P[0x174]` ve çevresindeki komutlardan başlayarak inceleyin. Ses durumunu veya CPU bekleme işaretlerini elle değiştirmeyin.
+1. **Controller input.** The USB0 OHCI controller's HCCA address, IRQ1 wiring and control list are written during a real boot. Verify root-port change, device descriptors, transfer completion and input reports with standalone tests.
+2. **3D geometry.** For the attract-mode draws, trace `SET_TEXTURE_MATRIX_ENABLE`, lighting state, vertex arrays and the `ARRAY_ELEMENT16` chain (sample header `0x41BC1800`). Do not count drawing as done until geometry and camera transforms are applied.
+3. **DSP.** Continue from `P[0x174] = 0x0CC4A0` and the surrounding instructions; consider re-applying the `dsp-movec-modifier` branch. Never patch audio state or CPU wait flags by hand.
 
-## Değişmezler
+## Invariants
 
-- Oyun adına, kimliğine, dosya adına veya gözlenen komut adresine özel davranış eklemeyin.
-- Çekirdek dış arayüzünde veri ihracı ile işlev ihracını ayırın. Xbox çağrı düzenini koruyun.
-- DMA hedeflerini işlemden önce doğrulayın. GET yalnızca işlenen komutla ilerler.
-- SDL ve görüntü okuma ana iş parçacığında kalır. Tanılama katmanını konuk görüntüsüne eklemeyin.
-- Entegrasyon denemelerinde ayrı HDD kullanın. Oyun dosyalarını, kayıtları ve bellek dökümlerini Git'e eklemeyin.
-- [Durum notu](STATUS.md) ölçümleri ve açık sorunları, [mimari notu](PROJECT_ARCHITECTURE.md) modül sınırlarını içeriyor.
+- No behaviour keyed on a game name, title ID, file name or observed guest address.
+- Keep data exports and function exports separate in the kernel export table. Preserve the Xbox calling conventions.
+- Validate DMA targets before acting on them. GET only advances past a processed method.
+- SDL and frame readback stay on the main thread. Never draw the diagnostics overlay into the guest image.
+- Use a separate HDD for integration runs. Never commit game files, saves or memory dumps.
+- [STATUS.md](STATUS.md) holds measurements and open issues. [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) holds module boundaries.

@@ -1,0 +1,50 @@
+XXCL Source-Available License
+
+Copyright (c) 2026 Hakan Kayacı (Smile Games). All rights reserved.
+
+This repository is published so that people can read it, fork it and
+contribute to it. It is NOT open source. No rights are granted except the
+ones listed below.
+
+You MAY:
+
+1. View the source code and documentation.
+2. Fork this repository on GitHub, as allowed by the GitHub Terms of Service.
+3. Build and run the software on your own computer for personal,
+   non-commercial evaluation, testing or research.
+4. Modify your fork for the purpose of preparing contributions (pull
+   requests, patches or issues) to this repository.
+
+You MAY NOT, without prior written permission from the copyright holder:
+
+1. Redistribute the software, in source or binary form, outside of GitHub
+   forks of this repository.
+2. Publish, release or distribute a modified version or derivative work as
+   a separate product or project.
+3. Use the software, or any part of it, for commercial purposes, including
+   selling it, bundling it, or offering it as a service.
+4. Copy substantial portions of the code into other projects.
+
+CONTRIBUTIONS
+
+By submitting a contribution (for example a pull request or patch), you
+confirm that you have the right to submit it, and you grant the copyright
+holder a perpetual, worldwide, irrevocable, royalty-free license to use,
+modify, sublicense and distribute your contribution as part of this project
+under any terms, including this license or a future license.
+
+NO GAME CONTENT
+
+This repository contains no Microsoft, Sega or other third-party game files,
+BIOS or kernel images. You are responsible for any content you run with it.
+
+DISCLAIMER
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For permission requests, open an issue on the GitHub repository.

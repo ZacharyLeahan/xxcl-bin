@@ -34,6 +34,7 @@ bool state_method(uint32_t method) {
            method == 0x147C || method == 0x16BC ||
            (method >= 0x1720 && method <= 0x179C) ||
            (method >= 0x17BC && method <= 0x17C4) ||
+           method == 0x17F8 || // NV097_SET_SHADER_CLIP_PLANE_MODE
            (method >= 0x1940 && method <= 0x197C) ||
            (method >= 0x1B00 && method <= 0x1BFC) || // texture stages
            method == semaphore_offset ||

@@ -115,6 +115,24 @@ static void* nv2a_worker_loop(void*) {
                         {reinterpret_cast<uint32_t*>(0x80000000u), 0x04000000 / 4},
                         &access, *ramht, static_cast<uint8_t>(active_channel)};
                     submission = graphics->step(memory, dma_object, get, put);
+                    // Inspect queued method headers without executing past a fault.
+                    if (submission.result == Nv2aResult::unsupported &&
+                        get != last_reported_dma_get && get < put && !(get & 3)) {
+                        uint64_t cursor = get;
+                        const uint64_t base = nv2a_dma_object_base_address(dma_object);
+                        for (unsigned i = 0; i < 20 && cursor + 4 <= put; ++i) {
+                            if (base + cursor + 3 > dma_object.limit) break;
+                            const auto word = memory.map(base + cursor, 1);
+                            if (word.empty()) break;
+                            const uint32_t header = word[0];
+                            const uint32_t count = (header >> 18) & 0x7ff;
+                            if ((header & 3) || header == 0x20000 || !count) break;
+                            printf("[NV2A] queued GET=%08X method=%04X count=%u channel=%u\n",
+                                   static_cast<uint32_t>(cursor), header & 0x1ffc, count,
+                                   (header >> 13) & 7);
+                            cursor += 4 * (1 + count);
+                        }
+                    }
                 }
                 if (submission.result != Nv2aResult::executed &&
                     submission.result != Nv2aResult::jump) {

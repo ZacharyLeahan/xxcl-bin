@@ -2,7 +2,6 @@
 #include <strings.h>
 #include <cstring>
 #include "../kernel.hpp"
-#include <cstring>
 #include <cstdio>
 
 namespace xbe {
@@ -28,7 +27,7 @@ extern "C" void __attribute__((__stdcall__)) xbox_RtlInitAnsiString(PANSI_STRING
     }
 }
 
-extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_RtlMultiByteToUnicodeSize(uint32_t* BytesInUnicodeString, const char* MultiByteString, uint32_t BytesInMultiByteString) {
+extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_RtlMultiByteToUnicodeSize(uint32_t* BytesInUnicodeString, const char*, uint32_t BytesInMultiByteString) {
     xbe::record_kernel_call(300);
     printf("[KERNEL] RtlMultiByteToUnicodeSize cagrildi.\n");
     if (BytesInUnicodeString) {
@@ -39,8 +38,26 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_RtlMultiByteToUnicodeSize(
 
 extern "C" uint32_t __attribute__((__stdcall__)) xbox_RtlNtStatusToDosError(NTSTATUS Status) {
     xbe::record_kernel_call(301);
-    printf("[KERNEL] RtlNtStatusToDosError(Status: 0x%X) cagrildi.\n", Status);
-    return Status;
+    // Translate statuses returned by the implemented file and wait APIs.
+    switch (static_cast<uint32_t>(Status)) {
+    case 0: return 0;
+    case 0x102: return 1460;       // ERROR_TIMEOUT
+    case 0x80000005: return 234;   // ERROR_MORE_DATA
+    case 0x80000006: return 18;    // ERROR_NO_MORE_FILES
+    case 0xC0000004: return 24;    // ERROR_BAD_LENGTH
+    case 0xC0000008: return 6;     // ERROR_INVALID_HANDLE
+    case 0xC000000D: return 87;    // ERROR_INVALID_PARAMETER
+    case 0xC0000011: return 38;    // ERROR_HANDLE_EOF
+    case 0xC0000017: return 8;     // ERROR_NOT_ENOUGH_MEMORY
+    case 0xC0000022: return 5;     // ERROR_ACCESS_DENIED
+    case 0xC000000F:
+    case 0xC0000034: return 2;     // ERROR_FILE_NOT_FOUND
+    case 0xC0000035: return 183;   // ERROR_ALREADY_EXISTS
+    case 0xC000003A: return 3;     // ERROR_PATH_NOT_FOUND
+    case 0xC00000A2: return 19;    // ERROR_WRITE_PROTECT
+    case 0xC00000BB: return 50;    // ERROR_NOT_SUPPORTED
+    default: return 317;           // ERROR_MR_MID_NOT_FOUND
+    }
 }
 
 extern "C" void __attribute__((__stdcall__)) xbox_RtlRaiseException(void* ExceptionRecord) {
@@ -48,16 +65,6 @@ extern "C" void __attribute__((__stdcall__)) xbox_RtlRaiseException(void* Except
     printf("[KERNEL] RtlRaiseException(Record: %p) cagrildi. CRITICAL ERROR!\n", ExceptionRecord);
 }
 
-
-extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_RtlEnterCriticalSection(void* CriticalSection) {
-    xbe::record_kernel_call(277);
-    return 0;
-}
-
-extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_RtlLeaveCriticalSection(void* CriticalSection) {
-    xbe::record_kernel_call(294);
-    return 0;
-}
 
 extern "C" uint8_t __attribute__((__stdcall__)) xbox_RtlEqualString(
     const xbe::kernel::STRING* String1,
@@ -79,7 +86,7 @@ extern "C" uint8_t __attribute__((__stdcall__)) xbox_RtlEqualString(
 }
 
 extern "C" size_t __attribute__((__stdcall__)) xbox_RtlCompareMemory(const void* Source1, const void* Source2, size_t Length) {
-    xbe::record_kernel_call(277);
+    xbe::record_kernel_call(268);
     const uint8_t* p1 = (const uint8_t*)Source1;
     const uint8_t* p2 = (const uint8_t*)Source2;
     size_t i = 0;
@@ -91,24 +98,3 @@ extern "C" size_t __attribute__((__stdcall__)) xbox_RtlCompareMemory(const void*
 
 } // namespace kernel
 } // namespace xbe
-
-namespace xbe {
-namespace kernel {
-extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_RtlInitializeCriticalSection(void* CriticalSection) {
-    xbe::record_kernel_call(291);
-    printf("[KERNEL] RtlInitializeCriticalSection(CS: %p) cagrildi.\n", CriticalSection);
-    if (CriticalSection) {
-        // Initialize LockCount to -1 (Unlocked state in NT)
-        // DebugInfo=0, LockCount=4, RecursionCount=8, OwningThread=12, LockSemaphore=16, SpinCount=20
-        uint32_t* cs = (uint32_t*)CriticalSection;
-        cs[0] = 0; // DebugInfo
-        cs[1] = 0xFFFFFFFF; // LockCount = -1
-        cs[2] = 0; // RecursionCount
-        cs[3] = 0; // OwningThread
-        cs[4] = 0; // LockSemaphore
-        cs[5] = 0; // SpinCount
-    }
-    return 0; // STATUS_SUCCESS
-}
-}
-}

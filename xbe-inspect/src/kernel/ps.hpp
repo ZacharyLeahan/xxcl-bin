@@ -1,22 +1,16 @@
 #pragma once
-#include <cstdint>
-#include <pthread.h>
 
-typedef int32_t NTSTATUS;
+#include <cstdint>
+
+namespace xbe::kernel {
+using StartRoutine = void (__attribute__((stdcall)) *)(void*);
+using SystemRoutine = void (__attribute__((stdcall)) *)(StartRoutine, void*);
 
 extern "C" {
-    NTSTATUS __attribute__((__stdcall__)) xbox_PsCreateSystemThreadEx(
-        uint32_t* ThreadHandle,
-        uint32_t arg2,
-        uint32_t arg3,
-        uint32_t arg4,
-        uint32_t arg5,
-        uint32_t arg6,
-        uint32_t arg7,
-        uint32_t arg8,
-        uint32_t arg9,
-        uint32_t arg10
-    );
+int32_t __attribute__((stdcall)) xbox_PsCreateSystemThreadEx(
+    void** handle, uint32_t extension_size, uint32_t stack_size, uint32_t tls_size,
+    void** thread_id, StartRoutine start, void* context, uint8_t suspended,
+    uint8_t debugger_thread, SystemRoutine system);
+[[noreturn]] void __attribute__((stdcall)) xbox_PsTerminateSystemThread(int32_t status);
 }
-
-extern "C" void wait_for_xbox_threads();
+} // namespace xbe::kernel

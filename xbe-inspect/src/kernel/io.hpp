@@ -12,6 +12,10 @@ namespace kernel {
 extern "C" {
     NTSTATUS __attribute__((__stdcall__)) xbox_NtClose(void* Handle);
     
+    NTSTATUS __attribute__((stdcall)) xbox_NtQueryDirectoryFile(
+        void* handle, void* event, void* apc, void* context, IO_STATUS_BLOCK* status,
+        void* output, uint32_t length, uint32_t info_class, STRING* filter, uint8_t restart);
+
     NTSTATUS __attribute__((__stdcall__)) xbox_NtOpenFile(
         void** FileHandle,
         uint32_t DesiredAccess,
@@ -59,9 +63,7 @@ extern "C" {
         uint32_t FileAttributes,
         uint32_t ShareAccess,
         uint32_t CreateDisposition,
-        uint32_t CreateOptions,
-        void* EaBuffer,
-        uint32_t EaLength
+        uint32_t CreateOptions
     );
 
     NTSTATUS __attribute__((__stdcall__)) xbox_NtReadFile(
@@ -72,8 +74,7 @@ extern "C" {
         IO_STATUS_BLOCK* IoStatusBlock,
         void* Buffer,
         uint32_t Length,
-        int64_t* ByteOffset,
-        uint32_t* Key
+        int64_t* ByteOffset
     );
 
     
@@ -93,8 +94,7 @@ extern "C" {
         IO_STATUS_BLOCK* IoStatusBlock,
         void* Buffer,
         uint32_t Length,
-        int64_t* ByteOffset,
-        uint32_t* Key
+        int64_t* ByteOffset
     );
     NTSTATUS __attribute__((__stdcall__)) xbox_IoCreateDevice(void* DriverObject, uint32_t DeviceExtensionSize, xbe::kernel::STRING* DeviceName, uint32_t DeviceType, uint8_t Exclusive, void** DeviceObject);
 

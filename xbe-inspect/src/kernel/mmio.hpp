@@ -5,6 +5,8 @@
 
 namespace xbe::kernel {
 
+bool mmio_initialize_nv2a();
+bool mmio_raise_vblank();
 bool mmio_initialize_interrupt_controller();
 bool mmio_initialize_apu();
 bool mmio_handle_write_fault(uintptr_t fault_address, ucontext_t* context);

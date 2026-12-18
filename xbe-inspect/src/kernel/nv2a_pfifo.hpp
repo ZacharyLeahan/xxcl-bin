@@ -67,7 +67,7 @@ struct Nv2aDmaObjectWords {
 };
 
 inline uint32_t nv2a_dma_object_base_address(const Nv2aDmaObjectWords& object) {
-    return (object.frame & 0xfffff000u) | (object.flags & 0xfff00000u);
+    return (object.frame & 0xfffff000u) | (object.flags >> 20);
 }
 
 inline Nv2aDmaObjectWords decode_nv2a_dma_object(std::span<const uint32_t> ramin,

@@ -1,7 +1,10 @@
 #include "window.hpp"
 #include "../kernel/apu.hpp"
 #include "../kernel/nv2a.hpp"
+#include "../kernel/nv2a_graphics.hpp"
+#include <cstdlib>
 #include <SDL2/SDL.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -19,6 +22,56 @@ static float g_host_fps = 0.0f;
 static float g_frame_time_ms = 0.0f;
 
 namespace {
+
+SDL_Texture* display = nullptr;
+bool show_monitor = false;
+
+void present_guest_surface() {
+    auto frame = kernel::nv2a_take_frame();
+    if (!frame.pixels.empty()) {
+        const int width = static_cast<int>(frame.width);
+        const int height = static_cast<int>(frame.height);
+        int old_width = 0, old_height = 0;
+        if (display) SDL_QueryTexture(display, nullptr, nullptr, &old_width, &old_height);
+        if (width != old_width || height != old_height) {
+            if (display) SDL_DestroyTexture(display);
+            display = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
+                                        SDL_TEXTUREACCESS_STREAMING, width, height);
+            if (display) SDL_SetTextureBlendMode(display, SDL_BLENDMODE_NONE);
+        }
+        if (!display || SDL_UpdateTexture(display, nullptr, frame.pixels.data(), width * 4)) {
+            std::fprintf(stderr, "[VIDEO] Guest texture upload failed: %s\n", SDL_GetError());
+            return;
+        }
+    }
+    if (!display || SDL_RenderCopy(g_renderer, display, nullptr, nullptr)) return;
+
+    // Capture the actual renderer output before any host diagnostics.
+    static const char* capture = std::getenv("XXCL_CAPTURE_FRAME");
+    const auto threshold = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value ? std::strtoull(value, nullptr, 10) : 0ULL;
+    };
+    static const uint64_t min_flip = threshold("XXCL_CAPTURE_FLIP");
+    static const uint64_t min_draw = threshold("XXCL_CAPTURE_DRAW");
+    static const bool nonblack = threshold("XXCL_CAPTURE_NONBLACK") != 0;
+    if (capture && *capture && !frame.pixels.empty() && frame.flip >= min_flip &&
+        frame.draws >= min_draw && (!nonblack ||
+         std::any_of(frame.pixels.begin(), frame.pixels.end(), [](auto p) { return p & 0xFFFFFF; }))) {
+        int width = 0, height = 0;
+        SDL_GetRendererOutputSize(g_renderer, &width, &height);
+        SDL_Surface* image = SDL_CreateRGBSurfaceWithFormat(0, width, height, 24, SDL_PIXELFORMAT_BGR24);
+        if (!image || SDL_RenderReadPixels(g_renderer, nullptr, SDL_PIXELFORMAT_BGR24,
+                                            image->pixels, image->pitch) || SDL_SaveBMP(image, capture)) {
+            std::fprintf(stderr, "[VIDEO] Capture failed: %s\n", SDL_GetError());
+        } else {
+            std::printf("[VIDEO] Captured guest surface %dx%d at %s (flip %llu)\n",
+                        width, height, capture, static_cast<unsigned long long>(frame.flip));
+        }
+        SDL_FreeSurface(image);
+        capture = nullptr;
+    }
+}
 
 struct Glyph {
     char character;
@@ -76,7 +129,7 @@ void draw_text(int x, int y, std::string_view text, SDL_Color color) {
     SDL_RenderFillRects(g_renderer, pixels.data(), pixel_count);
 }
 
-void render_overlay() {
+void render_frame() {
     if (!g_renderer) return;
 
     const auto now = std::chrono::steady_clock::now();
@@ -90,6 +143,13 @@ void render_overlay() {
         g_fps_sample_start = now;
     }
 
+    SDL_SetRenderDrawColor(g_renderer, 8, 14, 20, 255);
+    SDL_RenderClear(g_renderer);
+    present_guest_surface();
+    if (display && !show_monitor) {
+        SDL_RenderPresent(g_renderer);
+        return;
+    }
     const auto dsp = xbe::kernel::apu_gp_dsp_debug_stats();
     const auto gpu = xbe::kernel::nv2a_debug_stats();
     char host_line[64];
@@ -108,8 +168,6 @@ void render_overlay() {
     std::snprintf(gpu_status_line, sizeof(gpu_status_line), "GPU PENDING %06llu STATUS %08X",
                   static_cast<unsigned long long>(gpu.pending_updates), gpu.fifo_status);
 
-    SDL_SetRenderDrawColor(g_renderer, 8, 14, 20, 255);
-    SDL_RenderClear(g_renderer);
     SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(g_renderer, 8, 18, 26, 232);
     SDL_Rect panel{16, 16, 384, 124};
@@ -135,7 +193,7 @@ bool video_init_window(int width, int height) {
     }
 
     g_window = SDL_CreateWindow(
-        "XXCL - Sega GT 2002 [Running on Linux]",
+        "XXCL | F1 Monitor",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         width, height,
         SDL_WINDOW_SHOWN
@@ -168,7 +226,11 @@ bool video_init_window(int width, int height) {
 void video_poll_events() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_F1) {
+            show_monitor = !show_monitor;
+        }
         if (e.type == SDL_QUIT) {
+            kernel::nv2a_stop_worker();
             xbe::kernel::apu_stop_worker();
             const auto stats = xbe::kernel::apu_gp_dsp_debug_stats();
             std::printf("[DEBUG] DSP instructions=%llu PC=0x%03X\n",
@@ -182,11 +244,20 @@ void video_poll_events() {
                         gpu.fifo_get, gpu.fifo_put, gpu.fifo_status,
                         static_cast<unsigned long long>(gpu.pending_updates),
                         gpu.last_pending_get, gpu.last_pending_put);
+            std::printf("[DEBUG] GPU draws=%llu flips=%llu\n",
+                        static_cast<unsigned long long>(gpu.draws),
+                        static_cast<unsigned long long>(gpu.flips));
             printf("[VIDEO] Pencere kapatildi.\n");
-            exit(0);
+            if (display) SDL_DestroyTexture(display);
+            SDL_DestroyRenderer(g_renderer);
+            SDL_DestroyWindow(g_window);
+            SDL_Quit();
+            // Native guest threads may still be inside kernel services. Avoid
+            // destroying shared static objects while those threads are live.
+            std::_Exit(0);
         }
     }
-    render_overlay();
+    render_frame();
 }
 
 } // namespace video

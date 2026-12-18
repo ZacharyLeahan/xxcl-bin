@@ -22,6 +22,11 @@ struct XBOX_KPCR {
 #pragma pack(pop)
 
 void init_xbox_kpcr();
+void* current_thread_address();
+uint8_t& current_irql();
+void initialize_thread_kpcr(XBOX_KPCR& kpcr, uint8_t* thread, uint8_t* base,
+                            uint8_t* limit, uint8_t* tls);
+void install_kpcr(XBOX_KPCR& kpcr);
 
 } // namespace kernel
 } // namespace xbe

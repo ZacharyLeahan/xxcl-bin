@@ -1,145 +1,59 @@
 # XXCL (Xbox Compatibility Layer)
 
-XXCL, orijinal Xbox yürütülebilir dosyalarını (XBE) doğrudan Linux üzerinde çalıştırmayı hedefleyen modüler, LLE (Low Level Emulation) ve HLE (High Level Emulation) karması bir uyumluluk katmanıdır. Geleneksel emülatörlerin aksine, oyunları tamamen izole edilmiş bir ortamda sanallaştırmak yerine, Xbox Kernel çağrılarını ve MMIO (Memory Mapped I/O) donanım adreslerini Linux üzerinde POSIX/glibc sistem çağrılarına eşleyerek, işlemcinin komutları native olarak (veya olabildiğince yakın) işlemesini amaçlar.
+XXCL, orijinal Xbox yürütülebilir dosyalarını (XBE) Linux üzerinde çalıştıran deneysel bir uyumluluk katmanıdır. 32 bit x86 kodunu doğrudan çalıştırır. Xbox çekirdek çağrılarını Linux hizmetlerine bağlar ve bellek eşlemeli aygıtları yazılımla modeller.
 
-## Güncel Durum
+**Yalnızca güvendiğiniz XBE dosyalarını çalıştırın.** Oyun kodu XXCL ile aynı süreçte, sizin kullanıcı izinlerinizle yürütülür. Ayrı bir sanal HDD seçmek kayıtları ayırır. Süreç yalıtımı sağlamaz.
 
-XBE yükleme, kernel uyumluluğu ve APU/DSP firmware başlatma üzerinde çalışılıyor. Temiz geçici HDD kökündeki ilk açılış reboot ister; aynı kökle yapılan ikinci açılış NV2A kuyruğunu başlatır. Xbox bitişik bellek tahsisleri artık GPU'nun kabul ettiği adres aralığından veriliyor. Worker, DMA JUMP komutunu okuyup `0x0470D000` adresine geçti; oyun GET/PUT beklemesini aşıp `0x80000000` konumuna `0xDEADBEEF` yazdı ve `0x001A3255` adresindeki sonraki koda ilerledi. Yöntem komutları, temizleme veya oyun görüntüsü henüz işlenmiyor.
+## İlk görüntü
 
-Ses işlemcisi, oyun çalışırken değişen bellek tablosunu artık kullanıyor ve bellek henüz hazır değilse bekleyen DMA aktarımını sonraki çalışma turunda yeniden deniyor. Karşılaştırma, bellek biti kontrolü ve immediate `MOVEC` desteğiyle gerçek oyun koşusu `PC=0x072` noktasındaki sonraki eksik komuta ulaştı. Oyun tarafındaki ses beklemesinin geçtiği henüz doğrulanmadı; oyun görüntüsü henüz oluşmadı. Son derleme ve 8 sözleşme testi başarılı.
+NV2A komutları artık bellekteki renk ve derinlik tamponlarına yazıyor. SDL tamamlanan görüntüyü ana iş parçacığında gösteriyor. *Sega GT 2002* ile SEGA, WOW Entertainment ve Sofdec/ADX açılışları ile giriş videosu doğrulandı. Oyun daha sonra 640 × 480 **PRESS START BUTTON** ekranını çiziyor. Kumanda, yarış sahnesi ve ses çıktısı üzerindeki çalışmalar sürüyor. Video verisini oyunun kendisi okuyor ve çözüyor. Ayrıntılar [durum notunda](STATUS.md).
 
-SDL penceresindeki tanılama paneli host döngüsünün FPS ve frametime değerlerini, DSP worker durumunu/PC'sini/işlenen instruction sayısını ve PFIFO DMA GET/PUT/STATUS değerlerini gösterir. Host FPS, oyunun render FPS'i değildir. Worker, NV2A'nın `0xFD100410` yazı belleği aktarım kaydını “bekleyen aktarım yok” durumunda tutar; burada gerçek bir yazı belleği önbelleği modellenmiyor. Etkin DMA kanalında worker USER DMA GET/PUT ile PFIFO Cache1 DMA GET/PUT (`0xFD800044/40`, `0xFD003244/240`) değerlerini eşliyor. Desteklenen atlama işlendiğinde GET, çözülen hedefe gider; bozuk, sınır dışı veya desteklenmeyen kontrol komutlarında GET ilerlemez. `GPU PENDING` sayacı komutların işlendiğini göstermez. Oyun grafikleri henüz çizilmiyor.
+## Derleme ve test
 
-NV2A için test edilebilir PFIFO kayıt durumu worker’a bağlandı. Etkin DMA kanalında USER ve PFIFO GET/PUT değerleri eşleniyor. Worker, okunabilir ve nesne sınırları içindeki DMA atlamalarını da uyguluyor; yöntem komutları henüz yürütülmüyor.
-
-Pushbuffer yöntem paketi ve RAMIN’deki DMA nesnesi sınır kontrolüyle okunabiliyor. Worker şu an geçerli DMA atlamasını uyguluyor; yöntem paketleri henüz yürütülmüyor. DMA nesnesinin hedef belleği çözülemezse GET ilerletilmeden bekleniyor.
-
-Worker, seçili DMA instance numarasını RAMIN’deki nesneye çevirip ham `flags/limit/frame` alanlarını terminale raporluyor. Canlı Sega GT izinde instance offset’i `0x11C0`; bu yalnız teşhis verisidir, koda oyun adresi olarak sabitlenmemiştir.
-
-## Çalıştırma
-
-Güncel kaynakla terminaldeki `xxcl` komutunu kullanmadan önce wrapper'ın çalıştırdığı hedefi derle:
+Linux üzerinde 32 bit program çalıştırma desteği, multilib özellikli bir C++20 derleyicisi, CMake 3.13 veya üstü ve 32 bit SDL2 geliştirme dosyaları gerekir. Python 3 bulunduğunda CTest ilk görüntü ve yükleyici testlerini de ekler.
 
 ```bash
-cmake -S xbe-inspect -B xbe-inspect/build
+cmake -S xbe-inspect -B xbe-inspect/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build xbe-inspect/build -j"$(nproc)"
+ctest --test-dir xbe-inspect/build --output-on-failure
 ```
 
-İlk açılışın istediği yeniden başlatmayı karşılamak için iki çalıştırmada da aynı geçici HDD kökünü kullan:
+Depo kökündeki `./xxcl` komutu `xbe-inspect/build/xbe-inspect` dosyasını çalıştırır. `--run` olmadan yalnızca XBE bilgilerini gösterir.
+
+### Oyun dosyası olmadan deneme
 
 ```bash
-XXCL_TEST_HDD=$(mktemp -d /tmp/xxcl-run.XXXXXX)
-./xxcl "/path/to/default.xbe" --run --hdd-root "$XXCL_TEST_HDD"
-./xxcl "/path/to/default.xbe" --run --hdd-root "$XXCL_TEST_HDD"
+python3 xbe-inspect/tests/first_frame.py --write xbe-inspect/build/night-watch.xbe
+./xxcl xbe-inspect/build/night-watch.xbe --run --hdd-root "$(mktemp -d)"
 ```
 
-## 🏗️ Mimari ve Şematik (Architecture)
+*Night Watch* bağımsız bir test programıdır. Kendi x86 koduyla RAMHT, DMA ve FIFO kayıtlarını hazırlar. Renkli dikdörtgenleri NV2A temizleme komutlarıyla çizer. `ctest -R first_frame` aynı programı görüntü sunucusu olmadan çalıştırır ve SDL'den geri okunan 640 × 480 görüntünün her pikselini sınar.
 
-Aşağıdaki şema, XXCL'nin donanım kaynaklarını ve kernel çağrılarını (HLE) nasıl Linux POSIX fonksiyonlarına bağladığını özetlemektedir:
+### Çıkarılmış DVD diziniyle çalıştırma
 
-```mermaid
-flowchart TD
-    subgraph XBE_Application [Xbox XBE (Native Game Code)]
-        Code[Game Execution]
-        API_Call[Kernel API Calls (__stdcall)]
-        Mem_Access[Direct MMIO Access]
-        IO_Access[IN/OUT Port Access]
-    end
-
-    subgraph XXCL_Emulator [XXCL Compatibility Layer]
-        Loader[XBE Loader & Section Mapper]
-        
-        subgraph Kernel_Subsystem [Xbox Kernel Emulation]
-            K_Ke[Ke - Kernel Exec]
-            K_Mm[Mm - Memory Manager]
-            K_Hal[Hal - Hardware Abstraction]
-            K_Io[Io - I/O Manager]
-            K_Ps[Ps - Process/Thread]
-            K_Ex[Ex - Executive]
-            K_DS[DSound - DirectSound Stub]
-        end
-        
-        subgraph Hardware_Simulation [Hardware & MMIO Simulation]
-            NV2A[NV2A Worker Thread]
-            APU[APU/DSP MMIO Tracker]
-            APIC[APIC / IRQ Controller]
-            SigSegv[SIGSEGV Fault Handler]
-        end
-    end
-
-    subgraph Linux_OS [Linux OS (Host)]
-        Glibc[glibc / pthread / malloc]
-        MMap[mmap / Memory Protection]
-        VFS[Linux Filesystem]
-        Signals[Signal Dispatcher (SIGSEGV)]
-    end
-
-    %% Flow connections
-    Code --> API_Call
-    API_Call --> Kernel_Subsystem
-    Code --> Mem_Access
-    Mem_Access -- "Page Fault" --> SigSegv
-    Code --> IO_Access
-    IO_Access -- "Privilege Fault" --> SigSegv
-
-    SigSegv --> APU
-    SigSegv --> APIC
-    SigSegv --> NV2A
-
-    K_Mm --> MMap
-    K_Ex --> Glibc
-    K_Ps --> Glibc
-    K_Io --> VFS
-    
-    Loader --> MMap
+```bash
+XBE="/path/to/game/default.xbe"
+HDD=$(mktemp -d /tmp/xxcl-run.XXXXXX)
+./xxcl "$XBE" --run --dvd-root "$(dirname "$XBE")" --hdd-root "$HDD"
 ```
 
-### Temel Bileşenler
-1. **XBE Loader**: XBE dosyasının header'ını okuyarak kodu belleğe (0x10000 tabanına) yerleştirir ve Import Table (Thunk) çözünürlüğünü sağlayıp Kernel çağrılarını XXCL fonksiyonlarına bağlar.
-2. **Memory Manager (Mm) & Executive (Ex)**: Xbox belleğinin kısıtlı yapısını (64MB sınırını ve bellek bitişikliğini) POSIX `mmap` ile taklit eder. Allocation limitleri ve padding izlenerek XBE içindeki hatalı hafıza okumalarının Host glibc'yi çökertmesi önlenir.
-3. **Hardware & MMIO**: Xbox oyunlarının doğrudan okuyup yazdığı fiziksel adreslere (örneğin APU, APIC, NV2A FIFO) denk gelen sanal adres bölgeleri `mmap` ile `PROT_NONE` yapılarak, veya özel worker thread'ler ile (puller emülasyonu) canlı tutularak oyunun donma (spin-loop) ve çökme yaşaması önlenir.
-4. **Signal Handler (SIGSEGV)**: Oyun I/O portlarına (`out`, `in`) veya korunmuş hafızalara (WBINVD gibi kernel komutları) ulaştığında Linux `SIGSEGV` yollar. XXCL bu sinyalleri yakalayarak komutu atlar veya simüle eder.
+- `--dvd-root` salt okunur `D:` sürücüsünün köküdür. Belirtilmezse HDD kökündeki `D` dizini kullanılır. Oyun verilerinin XBE'nin yanında bulunduğu durumlarda bu seçeneği verin.
+- `--hdd-root` kayıt ve ayarların konumunu belirler. Varsayılan değer `./hdd`. Oyun yeniden başlatma isterse aynı HDD ile tekrar çalıştırın.
+- **F1** tanılama panelini açar ve kapatır. İlk görüntüden sonra panel kendiliğinden gizlenir. Host FPS, SDL döngüsünün hızıdır. `flips` sayacı oyunun tamamladığı tampon değişimlerini sayar.
+- `XXCL_TRACE_GPU=1` ayrıntılı FIFO kaydını, `XXCL_TRACE_APU=1` ses aygıtının MMIO yazma kaydını açar. Desteklenmeyen GPU komutu GET konumunda bekler. Desteklenmeyen çekirdek çağrısı adı ve sıra numarasıyla raporlanır.
 
----
+### Kare kaydetme
 
-## ✅ Tamamlananlar (Done)
+```bash
+XXCL_CAPTURE_FRAME=/tmp/xxcl.bmp XXCL_CAPTURE_FLIP=128 XXCL_CAPTURE_NONBLACK=1 \
+  ./xxcl "$XBE" --run --dvd-root "$(dirname "$XBE")" --hdd-root "$HDD"
+```
 
-- **APU ve APIC MMIO Eşlemeleri (`hal.cpp`)**: 
-  - `0xFE800000` (APU) ve `0xFEC00000` (APIC) aralıklarındaki register erişimlerinden kaynaklı çökmeler çözüldü. Bu alanlar allocate edilerek null-pointer/segfault okumaları güvenli hale getirildi.
-- **Linux Heap Çökmelerinin Giderilmesi (Memory Tracking)**: 
-  - Gözlenen havuz tahsislerinde boyut takibi ve ek alan kullanılarak önceki glibc heap bozulmaları giderildi. Bu, genel bellek güvenliğinin veya tüm oyunların doğrulandığı anlamına gelmez.
-- **NV2A tanılama worker'ı (`nv2a.cpp`)**:
-  - Worker, PFIFO DMA GET/PUT ve STATUS kayıtlarını izler; etkin USER kayıt görünümünü eşler ve doğrulanmış DMA JUMP komutlarını işler. Grafik yöntemlerinin yürütülmesi henüz uygulanmadı.
-- **Host tanılama overlay'i (`video/window.cpp`)**:
-  - Host FPS/frametime ile APU DSP ve NV2A FIFO sayaçlarını gösterir. Bu değerler emülatör döngüsünü izler; Xbox oyununun gerçek çizim hızı olarak yorumlanmamalıdır.
-- **Fiziksel Adres Eşleme**:
-  - `MmGetPhysicalAddress`, kayıtlı host tahsislerini sınırlandırılmış Xbox fiziksel aralıklarına çevirir; bilinmeyen sayfalar için kararlı eşleme oluşturur. APU aktarımında aynı eşlemenin ters yönü kullanılır.
-- **EEPROM Parametrelerinin Mocklanması (`ex.cpp`)**:
-  - `ExQueryNonVolatileSetting` (Ordinal 24) sıfır döndüğü için DSound başlatılamıyordu. Fonksiyon düzenlenerek *Language*, *Video*, *Audio*, *Game Region*, *AV Region* gibi Xbox EEPROM anahtarlarına doğru `DWORD` değerleri (örneğin Audio=0, Region=4 (Europe)) dönmesi sağlandı.
-- **I/O Port Simülasyonu (SIGSEGV)**:
-  - Sega GT'nin SMBus kontrolcüsüne (`out %al, (%dx)` vb.) doğrudan I/O erişim yapmasından kaynaklı SIGSEGV'ler `sigsegv_handler` içinde yakalanarak `EIP` ilerletmesiyle atlatıldı.
+`XXCL_CAPTURE_FRAME` tek bir BMP dosyası yazar. İsteğe bağlı `XXCL_CAPTURE_FLIP` en erken tampon değişimini seçer. `XXCL_CAPTURE_DRAW` tamamlanan çizimler için bir alt sınır koyar. İkisi birlikte seçilirse iki sınırın da geçilmesi gerekir. `XXCL_CAPTURE_NONBLACK=1` tümü siyah görüntüleri atlar. Kayıt, tanılama paneli çizilmeden önce SDL üzerinden alınır. Başsız denemelerde `SDL_VIDEODRIVER=dummy` kullanılabilir. Yakalama sonrasında program çalışmaya devam eder.
 
----
+## Geliştirme ilkeleri
 
-## 🚧 Yapılacaklar (To-Do / Roadmap)
-
-1. **NV2A komut kuyruğu ve ilk çizim**:
-   - USER/PFIFO eşlemesi ve DMA JUMP desteği hazır. Sırada kalan DSP engellerini geçip guest'in grafik yöntemlerini gerçekten işlemek var. GET yalnız işlenmiş komut nedeniyle ilerlemeli.
-2. **D3D ve NV2A gerçek çizimi**:
-   - FIFO GET/PUT eşitlemesi pushbuffer yürütmesi değildir. İlk çizim hedefi, guest'in NV2A pushbuffer'ından genel bir clear komutunu okuyup host penceresine yansıtmaktır; ardından temel state, vertex ve texture yolları eklenmelidir.
-3. **Gamepad / Input entegrasyonu**:
-   - `XInputGetState` gibi input API çağrıları Host işletim sistemindeki evdev/SDL katmanına bağlanacak.
-4. **Dosya sistemi (VFS) zenginleştirmesi**:
-   - Oyun DVD'den (veya T:\\, Z:\\ gibi sanal Xbox bölümlerinden) veri çekmeye çalıştığında Host dosya sistemi hiyerarşisine doğru yönlendirilmesi için sembolik link (VFS) map algoritması genişletilecek.
-
----
-
-## 💻 Sistem Gereksinimleri ve Platform
-- **İşletim Sistemi:** Linux (Özellikle CachyOS/Kubuntu/Arch türevleri)
-- **Mimari:** x86 (Orijinal Xbox oyunları 32-bit olduğundan 32-bit derleme destekleri ve kütüphaneleri şarttır - glibc.i686 vb.)
-- **Derleme:** GCC / CMake (C++20 standartları önerilir)
-
-## ⚖️ Kurallar ve İlkeler
-1. **Genel Uyumluluk (Sıfır Oyun Özel Hack):** Yapılan hiçbir yama veya kod parçası sadece *Sega GT 2002* için özel tasarlanamaz. Fonksiyonlar tüm Xbox oyunlarının genel uyumluluğunu sağlayacak şekilde Kernel standartlarına göre yazılmalıdır.
-2. **Git ve geri dönüş noktaları:** Kullanıcının verdiği yetkiyle doğrulanmış değişiklikler commit edilip pushlanır. Kullanıcı değişikliklerini silen sıfırlama veya dal değiştirme işlemleri açık talep olmadan yapılmaz.
-3. **Çift Dilli Destek:** Proje en başından itibaren Türkçe ve İngilizce dil mantığına uygun bir temel ile geliştirilmektedir.
+- Çekirdek ve aygıt davranışlarını ortak arayüzlerde uygulayın. Oyun adına, kimliğine veya gözlenen bir komut adresine özel geçiş eklemeyin.
+- Oyun dosyalarını ve kayıtları depoya eklemeyin. Entegrasyon denemelerinde ayrı bir HDD kökü kullanın.
+- Doğrulanmış değişiklikleri yerel Git geçmişinde saklayın. Uzak depoya gönderme ve kullanıcının çalışmalarını değiştirecek işlemler için kullanıcının yetkisini gözetin.
+- Türkçe ve İngilizce destek hedefini koruyun. [Mimari notu](PROJECT_ARCHITECTURE.md) bileşen sınırlarını, [devir notu](SESSION_HANDOFF.md) tekrarlanabilir kontrol adımlarını anlatır.

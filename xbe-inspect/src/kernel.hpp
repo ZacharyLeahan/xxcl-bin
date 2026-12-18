@@ -4,7 +4,7 @@
 #include <cstdint>
 
 namespace xbe {
-    void resolve_kernel_imports(const ParseResult& res, uintptr_t delta);
+    bool resolve_kernel_imports(const ParseResult& res);
     
     // Debugging & Telemetry
     void start_execution_timer();

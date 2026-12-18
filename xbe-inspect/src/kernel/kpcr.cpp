@@ -9,47 +9,47 @@
 namespace xbe {
 namespace kernel {
 
-static XBOX_KPCR g_kpcr;
-static uint8_t g_dummy_thread[0x2000]; // Sahte KTHREAD nesnesi
+static thread_local XBOX_KPCR* current_kpcr = nullptr;
 
-extern "C" void __attribute__((__stdcall__)) dummy_func_2args(uint32_t a, uint32_t b) {
-    printf("[KERNEL] dummy_func_2args(%u, %u) cagrildi.\n", a, b);
+void* current_thread_address() {
+    return current_kpcr ? current_kpcr->CurrentThreadPtr : static_cast<void*>(&current_kpcr);
 }
-static void dummy_func() {
-    // Stub
+
+uint8_t& current_irql() {
+    static thread_local uint8_t passive = 0;
+    return current_kpcr ? current_kpcr->Irql : passive;
+}
+
+void initialize_thread_kpcr(XBOX_KPCR& kpcr, uint8_t* thread, uint8_t* base,
+                            uint8_t* limit, uint8_t* tls) {
+    kpcr = {};
+    kpcr.NtTib = reinterpret_cast<void*>(UINTPTR_MAX);
+    kpcr.Self = &kpcr;
+    kpcr.StackBase = base;
+    kpcr.StackLimit = limit;
+    kpcr.CurrentThread = kpcr.CurrentThreadPtr = thread;
+    // KTHREAD StackBase, StackLimit, KernelStack and TlsData.
+    void* fields[]{base, limit, tls ? tls : base, tls};
+    std::memcpy(thread + 0x1C, fields, sizeof(fields));
+    install_kpcr(kpcr);
 }
 
 void init_xbox_kpcr() {
-    memset(&g_kpcr, 0, sizeof(XBOX_KPCR));
-    memset(g_dummy_thread, 0, sizeof(g_dummy_thread));
+    static XBOX_KPCR boot_kpcr{};
+    alignas(16) static uint8_t boot_thread[0x2000]{};
+    alignas(16) static uint8_t stack[0x10000]{};
+    initialize_thread_kpcr(boot_kpcr, boot_thread, stack + sizeof(stack), stack, nullptr);
+}
 
-    uint32_t* thread_dwords = reinterpret_cast<uint32_t*>(g_dummy_thread);
-    uint32_t safe_ptr = reinterpret_cast<uint32_t>(g_dummy_thread + 0x1000);
-    for (int i = 0; i < 256; i++) {
-        thread_dwords[i] = safe_ptr;
-    }
-    
-    // Sega GT: check at 0x104C3E requires CurrentThread+0x28 to be 0
-    thread_dwords[0x28 / 4] = 0;
-
-    // Remove the fake_object hack, we want CurrentThread+0x12C to be 0 so it uses the native path
-    thread_dwords[0x12C / 4] = 0;
-    thread_dwords[0x250 / 4] = safe_ptr;
-    reinterpret_cast<uint32_t*>(safe_ptr)[0x14 / 4] = reinterpret_cast<uint32_t>(&dummy_func_2args);
-
-    static uint8_t g_dummy_stack[0x10000];
-
-    g_kpcr.Self = &g_kpcr;
-    g_kpcr.StackBase = g_dummy_stack + sizeof(g_dummy_stack);
-    g_kpcr.StackLimit = g_dummy_stack;
-    g_kpcr.Irql = 0; // PASSIVE_LEVEL (cmp al, 2 kontrolünü rahatça geçsin)
-    g_kpcr.CurrentThreadPtr = g_dummy_thread;
-    g_kpcr.CurrentThread = g_dummy_thread;
-
+void install_kpcr(XBOX_KPCR& kpcr) {
+    current_kpcr = &kpcr;
     struct user_desc u_info;
     memset(&u_info, 0, sizeof(u_info));
-    u_info.entry_number = -1; // Linux uygun bir GDT/LDT slotu seçsin
-    u_info.base_addr = (unsigned long)&g_kpcr;
+    // Linux copies the parent's three TLS descriptors into each new thread.
+    // Reprogram the same FS slot in that thread, leaving glibc's GS alone.
+    static unsigned int fs_slot = UINT32_MAX;
+    u_info.entry_number = fs_slot;
+    u_info.base_addr = (unsigned long)&kpcr;
     u_info.limit = 0xFFFFF; // 4GB veya yeterli alan
     u_info.seg_32bit = 1;
     u_info.contents = 0;    // Veri segmenti
@@ -64,12 +64,12 @@ void init_xbox_kpcr() {
         exit(1);
     }
 
-    // u_info.entry_number Linux tarafından güncellenir.
+    if (fs_slot == UINT32_MAX) fs_slot = u_info.entry_number;
     // Segment selector hesabı: (entry_number * 8) | 3 (RPL=3 user mode)
     unsigned int fs_selector = (u_info.entry_number << 3) | 3;
     asm volatile("movw %w0, %%fs" : : "r"(fs_selector));
 
-    printf("[KPCR] Fake KPCR basariyla kuruldu. Base: %p, FS Selector: 0x%X\n", &g_kpcr, fs_selector);
+    printf("[KPCR] KPCR basariyla kuruldu. Base: %p, FS Selector: 0x%X\n", &kpcr, fs_selector);
 }
 
 } // namespace kernel

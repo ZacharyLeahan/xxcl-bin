@@ -7,6 +7,12 @@ namespace xbe::kernel {
 constexpr uint32_t guest_dma_memory_start = 0x04000000;
 constexpr uint32_t guest_dma_memory_limit = 0x07ffafff;
 
+// CPU direct, cached and uncached aliases share one backing store.
+bool mm_init_physical_memory_mirrors();
+void* allocate_guest_dma_memory(uint32_t size, uint32_t alignment);
+void release_guest_dma_memory(void* base, uint32_t size);
+void* guest_dma_base(void* view);
+
 inline bool find_guest_dma_memory_address(uint32_t size, uint32_t alignment,
                                           uint32_t& address,
                                           uint32_t candidate = guest_dma_memory_start) {

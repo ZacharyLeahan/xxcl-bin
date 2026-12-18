@@ -156,8 +156,8 @@ int main() {
     if (core.step() != xbe::kernel::ApuDspCore::StepResult::executed ||
         core.program_counter() != 16 || core.data_word(false, 0x100A) != 0x100F) return 1;
     if (core.step() != xbe::kernel::ApuDspCore::StepResult::executed ||
-        core.program_counter() != 18 || core.register_word(12) != 0x100F ||
-        core.register_word(8) != 2) return 1;
+        core.program_counter() != 18 || core.register_word(12) != 0x1011 ||
+        core.register_word(8) != 0) return 1;
 
     // DOR sets up a counted hardware loop around the following DSP word.
     words[0] = 0x000BF080;
@@ -249,6 +249,17 @@ int main() {
         compare_core.register_word(4) != 0x00ffffff ||
         compare_core.register_word(12) != 0) return 37;
 
+    // Parallel move sees the old A. Adding -1 to 1 produces zero and carry.
+    words[3] = 1;
+    words[4] = 0x21d140; // ADD X0,A  A,R1
+    if (!compare_core.bootstrap(table_physical, 1)) return 49;
+    for (int step = 0; step < 3; ++step) {
+        if (compare_core.step() != xbe::kernel::ApuDspCore::StepResult::executed) return 49;
+    }
+    if (compare_core.register_word(17) != 1 || compare_core.register_word(12) != 0 ||
+        compare_core.register_word(10) != 0 || compare_core.register_word(8) != 0 ||
+        (compare_core.register_word(57) & 0x3f) != 0x15) return 50;
+
     // JCLR/JSET read DSP X/Y data memory and branch to the extension word.
     words[0] = 0x0044f400; // MOVE #3,X0
     words[1] = 3;
@@ -306,6 +317,10 @@ int main() {
     words[1] = 0x00123456;
     words[2] = 0x0005f427; // MOVEC #$FFFFFE,M7
     words[3] = 0x00fffffe;
+    words[4] = 0x0461a0; // MOVEC M0,M1
+    words[5] = 0x04c4a7; // MOVEC X0,M7
+    words[6] = 0x0445a1; // MOVEC M1,X1
+    words[7] = 0x0468a1; // Reserved destination
     if (!compare_core.bootstrap(table_physical, 1)) return 44;
     const uint32_t status_before_movec = compare_core.register_word(57);
     if (compare_core.step() != xbe::kernel::ApuDspCore::StepResult::executed ||
@@ -314,6 +329,15 @@ int main() {
     if (compare_core.step() != xbe::kernel::ApuDspCore::StepResult::executed ||
         compare_core.program_counter() != 4 || compare_core.register_word(39) != 0xfffe ||
         compare_core.register_word(57) != status_before_movec) return 45;
+
+    using Step = xbe::kernel::ApuDspCore::StepResult;
+    if (compare_core.step() != Step::executed || compare_core.register_word(33) != 0x3456 ||
+        compare_core.program_counter() != 5) return 46;
+    if (compare_core.step() != Step::executed || compare_core.register_word(39) != 0 ||
+        compare_core.step() != Step::executed || compare_core.register_word(5) != 0x3456 ||
+        compare_core.register_word(57) != status_before_movec) return 47;
+    if (compare_core.step() != Step::unsupported_instruction ||
+        compare_core.program_counter() != 7) return 48;
 
     // BEQ consumes its long relative displacement and leaves the condition
     // register unchanged whether the branch is taken or not.

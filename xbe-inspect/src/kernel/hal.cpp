@@ -1,6 +1,8 @@
+#include <atomic>
 #include <sys/mman.h>
 #include <cerrno>
 #include "hal.hpp"
+#include "nv2a.hpp"
 #include "apu.hpp"
 #include "mmio.hpp"
 #include "../kernel.hpp"
@@ -88,7 +90,7 @@ extern "C" uint32_t __attribute__((__stdcall__)) xbox_HalReadWritePCISpace(
     if (!Buffer || Length == 0) return 0;
     init_nv2a_pci_space();
 
-    if (RegisterNumber + Length > 256) {
+    if (RegisterNumber >= 256 || Length > 256 - RegisterNumber) {
         printf("[PCI] Uyari: Register sinir asimi (Reg: 0x%X, Len: %u)\n", RegisterNumber, Length);
         return 0;
     }
@@ -114,67 +116,55 @@ extern "C" uint32_t __attribute__((__stdcall__)) xbox_HalReadWritePCISpace(
 extern "C" void __attribute__((__stdcall__)) xbox_HalReturnToFirmware(uint32_t Routine) {
     xbe::record_kernel_call(49);
     printf("[KERNEL] HalReturnToFirmware(Routine: %u) cagrildi. Oyun kapaniyor/reboot ediliyor!\n", Routine);
-    uint32_t ret_addr;
-    asm volatile("mov 4(%%ebp), %0" : "=r"(ret_addr));
-    printf("[DEBUG] HalReturnToFirmware called from 0x%08X\n", ret_addr);
-    uint32_t* ebp_ptr;
-    asm volatile("mov %%ebp, %0" : "=r"(ebp_ptr));
-    printf("--- FATAL ERROR STACK TRACE ---\n");
-    for(int i = 0; i < 5; i++) {
-        if (!ebp_ptr) break;
-        printf("Frame %d: EBP=%p, RET=0x%08X\n", i, ebp_ptr, ebp_ptr[1]);
-        ebp_ptr = (uint32_t*)ebp_ptr[0];
-    }
-    printf("-------------------------------\n");
-    xbe::kernel::apu_stop_worker();
-    exit(0);
+    nv2a_stop_worker();
+    apu_stop_worker();
+    std::_Exit(0);
 }
 
-    extern "C" void hal_init_usb_mmio() {
-        void* mmio = mmap((void*)0xFED00000, 0x00010000, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-        if (mmio == MAP_FAILED) {
-            printf("[HAL] USB MMIO 0xFED00000 mmap BASARISIZ! (Hata: %s)\n", strerror(errno));
-        } else {
-            printf("[HAL] USB MMIO sahte donanim alani (0xFED00000 - 64KB) basariyla eslendi.\n");
-
-        void* apic_mmio = mmap((void*)0xFEC00000, 0x00010000, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-        if (apic_mmio == MAP_FAILED) {
-            printf("[HAL] APIC MMIO 0xFEC00000 mmap BASARISIZ! (Hata: %s)\n", strerror(errno));
-        } else {
-            printf("[HAL] APIC MMIO sahte donanim alani (0xFEC00000 - 64KB) basariyla eslendi.\n");
-            if (!mmio_initialize_interrupt_controller()) {
-                printf("[HAL] APIC MMIO yazma izlemesi basarisiz.\n");
-            }
-        }
-
-
-        void* apu_mmio = mmap((void*)0xFE800000, 0x00080000, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-        if (apu_mmio == MAP_FAILED) {
-            printf("[HAL] APU MMIO 0xFE800000 mmap BASARISIZ! (Hata: %s)\n", strerror(errno));
-        } else {
-            printf("[HAL] APU MMIO sahte donanim alani (0xFE800000 - 512KB) basariyla eslendi.\n");
-            if (!apu_initialize()) {
-                printf("[HAL] APU register defaults could not be initialized.\n");
-            }
-        }
-
-        }
-    }
+bool hal_init_mmio() {
+    const auto map = [](uintptr_t base, size_t size) {
+        auto* const requested = reinterpret_cast<void*>(base);
+        void* mapped = mmap(requested, size, PROT_READ | PROT_WRITE,
+                            MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        if (mapped == requested) return true;
+        if (mapped != MAP_FAILED) munmap(mapped, size);
+        std::fprintf(stderr, "[HAL] Cannot reserve MMIO at 0x%08X\n", base);
+        return false;
+    };
+    return map(0xFED00000, 0x10000) && map(0xFEC00000, 0x10000) &&
+           map(0xFE800000, 0x80000) && mmio_initialize_interrupt_controller() && apu_initialize();
+}
 
 } // namespace kernel
 } // namespace xbe
 
+static std::atomic<void*> saved_av_data{nullptr};
+
+extern "C" void* __attribute__((stdcall)) xbox_AvGetSavedDataAddress() {
+    return saved_av_data.load();
+}
+
+extern "C" void __attribute__((stdcall)) xbox_AvSetSavedDataAddress(void* address) {
+    saved_av_data.store(address);
+}
+
+extern "C" uint32_t __attribute__((stdcall)) xbox_AvSetDisplayMode(
+    void* registers, uint32_t step, uint32_t mode, uint32_t format, uint32_t pitch, uint32_t frame) {
+    // One-step mode programming. PCRTC_START is a byte address in framebuffer memory.
+    if (reinterpret_cast<uintptr_t>(registers) == 0xFD000000 && step == 0) {
+        *reinterpret_cast<volatile uint32_t*>(0xFD600800) = frame & 0x07FFFFFC;
+        std::printf("[AV] mode=%08X format=%X pitch=%u start=%08X\n", mode, format, pitch, frame);
+    }
+    return 0;
+}
+
 extern "C" uint32_t __attribute__((__stdcall__)) xbox_AvSendTVEncoderOption(
-    void* OptionData,
+    void*,
     uint32_t OptionSize,
     uint32_t OptionType,
-    void* ResultData
+    void*
 ) {
     xbe::record_kernel_call(2);
     printf("[KERNEL] AvSendTVEncoderOption cagrildi -> Type: %u, Size: %u\n", OptionType, OptionSize);
     return 0; // STATUS_SUCCESS
 }
-
-#include <sys/mman.h>
-#include <cerrno>
-

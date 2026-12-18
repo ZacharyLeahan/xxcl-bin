@@ -38,6 +38,8 @@ private:
         uint32_t remaining = 0;
     };
 
+    enum class Arithmetic { add, subtract, compare };
+    void arithmetic_word(Arithmetic operation, uint8_t destination, uint32_t word);
     void advance_program_counter(uint32_t next_address);
     void write_peripheral_word(bool y_space, uint8_t address, uint32_t value);
     uint32_t read_data_register(uint8_t index) const;

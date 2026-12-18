@@ -213,6 +213,34 @@ void ApuDspCore::write_data_register(uint8_t index, uint32_t value) {
     registers_[base + 2] = (value & (1u << 23)) ? 0xFF : 0;
 }
 
+// A 24-bit data ALU operand occupies bits 47:24, with sign extension
+// through bit 55. The low accumulator word is unchanged for these forms.
+void ApuDspCore::arithmetic_word(Arithmetic operation, uint8_t destination, uint32_t word) {
+    const uint32_t lhs = (registers_[10 + destination] << 24) | registers_[12 + destination];
+    const uint32_t rhs = word & 0x800000 ? word | 0xFF000000 : word & dsp_word_mask;
+    const bool add = operation == Arithmetic::add;
+    const uint32_t result = add ? lhs + rhs : lhs - rhs;
+    const bool carry = add ? result < lhs : lhs < rhs;
+    const bool overflow = ((lhs ^ result) & ((add ? ~lhs : lhs) ^ rhs) & 0x80000000) != 0;
+    uint32_t& status = registers_[57];
+    status &= ~0xFu;
+    if (carry) status |= 1;
+    if (overflow) status |= 0x42; // V and sticky L
+    if (result == 0 && registers_[8 + destination] == 0) status |= 4;
+    if (result >> 31) status |= 8;
+    if (operation == Arithmetic::compare) return;
+
+    registers_[10 + destination] = result >> 24;
+    registers_[12 + destination] = result & dsp_word_mask;
+    status &= ~0x30u;
+    const uint32_t scaling = (status >> 10) & 3;
+    const unsigned sign_bit = scaling == 1 ? 24 : scaling == 2 ? 22 : 23;
+    const uint32_t extension = result >> sign_bit;
+    if (extension != 0 && extension != (UINT32_MAX >> sign_bit)) status |= 0x20;
+    const uint32_t leading = (result >> (sign_bit - 1)) & 3;
+    if (leading == 0 || leading == 3) status |= 0x10;
+}
+
 uint32_t ApuDspCore::data_word(bool y_space, uint16_t address) const {
     return (y_space ? y_memory_ : x_memory_)[address];
 }
@@ -404,6 +432,19 @@ ApuDspCore::StepResult ApuDspCore::step() {
         return StepResult::executed;
     }
 
+    // DSP56300 FM 13-131, MOVEC S1,D2 / S2,D1. W selects the control
+    // register as destination. Only modifier controls are modeled here.
+    if ((instruction & 0xFF40F8) == 0x0440A0) {
+        const uint8_t other = (instruction >> 8) & 0x3F;
+        const uint8_t modifier = 32 + (instruction & 7);
+        if (other < 4 || other > 39) return StepResult::unsupported_instruction;
+        const bool to_modifier = (instruction & 0x8000) != 0;
+        write_data_register(to_modifier ? modifier : other,
+                            read_data_register(to_modifier ? other : modifier));
+        advance_program_counter(program_counter_ + 1);
+        return StepResult::executed;
+    }
+
     // MOVEC #xxxxxx,M0-M7: the immediate word is narrowed to 16 bits.
     constexpr uint32_t movec_modifier_mask = 0x00FFFFB8;
     if ((instruction & movec_modifier_mask) == 0x0005F420) {
@@ -544,65 +585,9 @@ ApuDspCore::StepResult ApuDspCore::step() {
         return StepResult::executed;
     }
 
-    // ADD #xxxx,D updates the selected 56-bit accumulator and DSP condition
-    // flags. The immediate is a signed 24-bit operand.
-    if ((instruction & and_long_fixed_bits) == (0x00140C0 & and_long_fixed_bits)) {
-        if (program_counter_ + 1 >= program_word_count) {
-            return StepResult::unsupported_instruction;
-        }
-        const uint32_t destination = (instruction >> 3) & 1;
-        const uint32_t a0 = destination == 0 ? 8 : 9;
-        const uint32_t a1 = destination == 0 ? 12 : 13;
-        const uint32_t a2 = destination == 0 ? 10 : 11;
-        const uint32_t immediate = program_[program_counter_ + 1] & dsp_word_mask;
-        const bool negative_source = (immediate & 0x00800000) != 0;
-        const uint32_t source_top = negative_source ? 0xFF : 0;
-        const uint32_t source_mid = negative_source ? 0xFFFFFF : 0;
-        const uint64_t low_sum = uint64_t{registers_[a0]} + immediate;
-        const uint64_t mid_sum = uint64_t{registers_[a1]} + source_mid + (low_sum >> 24);
-        const uint64_t top_sum = uint64_t{registers_[a2]} + source_top + (mid_sum >> 24);
-        const uint32_t result_low = static_cast<uint32_t>(low_sum) & 0xFFFFFF;
-        const uint32_t result_mid = static_cast<uint32_t>(mid_sum) & 0xFFFFFF;
-        const uint32_t result_top = static_cast<uint32_t>(top_sum) & 0xFF;
-        registers_[a0] = result_low;
-        registers_[a1] = result_mid;
-        registers_[a2] = result_top;
-
-        const uint32_t source_sign = (source_top >> 7) & 1;
-        const uint32_t destination_sign = (top_sum - source_top - (mid_sum >> 24)) >> 7 & 1;
-        const uint32_t result_sign = (result_top >> 7) & 1;
-        const uint32_t overflow = (source_sign ^ result_sign) & (destination_sign ^ result_sign);
-        constexpr uint32_t sr_c = 1u << 0;
-        constexpr uint32_t sr_v = 1u << 1;
-        constexpr uint32_t sr_z = 1u << 2;
-        constexpr uint32_t sr_n = 1u << 3;
-        constexpr uint32_t sr_u = 1u << 4;
-        constexpr uint32_t sr_e = 1u << 5;
-        constexpr uint32_t sr_l = 1u << 6;
-        uint32_t status = registers_[57] & ~(sr_c | sr_v | sr_z | sr_n | sr_u | sr_e | sr_l);
-        status |= (top_sum >> 8) & sr_c;
-        status |= overflow ? (sr_v | sr_l) : 0;
-        const uint32_t scaling = (status >> 10) & 3;
-        if (scaling == 0) {
-            const uint32_t extension = (result_top << 1) + (result_mid >> 23);
-            if (extension != 0 && extension != 0x1FF) status |= sr_e;
-            if ((result_mid & 0xC00000) == 0 || (result_mid & 0xC00000) == 0xC00000) {
-                status |= sr_u;
-            }
-        } else if (scaling == 1) {
-            if (result_top != 0 && result_top != 0xFF) status |= sr_e;
-            const uint32_t unnormalized = ((result_top << 1) + (result_mid >> 23)) & 3;
-            if (unnormalized == 0 || unnormalized == 3) status |= sr_u;
-        } else if (scaling == 2) {
-            const uint32_t extension = (result_top << 2) + (result_mid >> 22);
-            if (extension != 0 && extension != 0x3FF) status |= sr_e;
-            if ((result_mid & 0x600000) == 0 || (result_mid & 0x600000) == 0x600000) {
-                status |= sr_u;
-            }
-        }
-        if (result_top == 0 && result_mid == 0 && result_low == 0) status |= sr_z;
-        status |= (result_top >> 4) & sr_n;
-        registers_[57] = status;
+    if ((instruction & 0xFFFFF7) == 0x0140C0) { // ADD #xxxx,D
+        if (program_counter_ + 1 >= program_word_count) return StepResult::unsupported_instruction;
+        arithmetic_word(Arithmetic::add, (instruction >> 3) & 1, program_[program_counter_ + 1]);
         advance_program_counter(program_counter_ + 2);
         return StepResult::executed;
     }
@@ -774,108 +759,42 @@ ApuDspCore::StepResult ApuDspCore::step() {
         return StepResult::executed;
     }
 
-    // PM2 register transfer with MOVE as the ALU operation (S,D).
-    // The GP firmware uses CMP X0,A with a parallel register transfer. Compare
-    // the signed 56-bit accumulator against the sign-extended 24-bit X0 value.
-    if ((instruction & 0x00FC0000) == 0x00200000 &&
-        (instruction & 0xFF) == 0x45) {
-        const uint32_t source_register = (instruction >> 13) & 0x1F;
-        const uint32_t destination_register = (instruction >> 8) & 0x1F;
-        const uint32_t parallel_value = read_data_register(
-            static_cast<uint8_t>(source_register));
-
-        const uint32_t x0 = registers_[4] & dsp_word_mask;
-        const uint32_t source_top = (x0 & (1u << 23)) != 0 ? 0xFF : 0;
-        const uint32_t source_mid = x0;
-        const uint32_t a0 = registers_[8] & dsp_word_mask;
-        const uint32_t a1 = registers_[12] & dsp_word_mask;
-        const uint32_t a2 = registers_[10] & 0xFF;
-        const uint32_t result_low = a0;
-        const uint32_t mid_difference = a1 - source_mid;
-        const uint32_t result_mid = mid_difference & dsp_word_mask;
-        const uint32_t top_difference = a2 - source_top - ((mid_difference >> 24) & 1);
-        const uint32_t result_top = top_difference & 0xFF;
-        const uint32_t source_sign = (source_top >> 7) & 1;
-        const uint32_t destination_sign = (a2 >> 7) & 1;
-        const uint32_t result_sign = (result_top >> 7) & 1;
-        const uint32_t overflow = (source_sign ^ destination_sign) &
-                                  (result_sign ^ destination_sign);
-
-        constexpr uint32_t sr_c = 1u << 0;
-        constexpr uint32_t sr_v = 1u << 1;
-        constexpr uint32_t sr_z = 1u << 2;
+    if (instruction == 0x200013) { // CLR A
+        registers_[8] = 0;  // A0
+        registers_[12] = 0; // A1
+        registers_[10] = 0; // A2
+        constexpr uint32_t sr_e = 1u << 5;
         constexpr uint32_t sr_n = 1u << 3;
-        constexpr uint32_t sr_l = 1u << 6;
-        uint32_t status = registers_[57] & ~(sr_c | sr_v | sr_z | sr_n | sr_l);
-        status |= (top_difference >> 8) & sr_c;
-        if (overflow != 0) status |= sr_v | sr_l;
-        if (result_sign != 0) status |= sr_n;
-        if (result_top == 0 && result_mid == 0 && result_low == 0) status |= sr_z;
-        registers_[57] = status;
-        write_data_register(static_cast<uint8_t>(destination_register), parallel_value);
+        constexpr uint32_t sr_v = 1u << 1;
+        constexpr uint32_t sr_u = 1u << 4;
+        constexpr uint32_t sr_z = 1u << 2;
+        registers_[57] &= 0xFFFFu & ~(sr_e | sr_n | sr_v);
+        registers_[57] |= sr_u | sr_z;
         advance_program_counter(program_counter_ + 1);
         return StepResult::executed;
     }
 
-    // PM2 SUB X0,A stores the 56-bit subtraction result in A and updates CCR.
-    if ((instruction & 0x00FC00FF) == 0x00200044) {
-        const uint32_t parallel_source = (instruction >> 13) & 0x1F;
-        const uint32_t parallel_destination = (instruction >> 8) & 0x1F;
-        const uint32_t parallel_value = read_data_register(
-            static_cast<uint8_t>(parallel_source));
-        const uint64_t accumulator =
-            (static_cast<uint64_t>(registers_[10] & 0xFF) << 48) |
-            (static_cast<uint64_t>(registers_[12] & dsp_word_mask) << 24) |
-            (registers_[8] & dsp_word_mask);
-        uint64_t source =
-            static_cast<uint64_t>(registers_[4] & dsp_word_mask) << 24;
-        if ((registers_[4] & (1u << 23)) != 0) {
-            source |= uint64_t{0xFF} << 48;
+    // PM2 register move in parallel with an ALU operation. Both read
+    // their sources before either destination is updated.
+    if ((instruction & 0xFC0000) == 0x200000) {
+        const uint8_t source = (instruction >> 13) & 31;
+        const uint8_t destination = (instruction >> 8) & 31;
+        if ((source || destination) && (source < 4 || destination < 4)) {
+            return StepResult::unsupported_instruction;
         }
-        const uint64_t raw_result = accumulator - source;
-        constexpr uint64_t mask56 = (uint64_t{1} << 56) - 1;
-        const uint64_t result = raw_result & mask56;
-        constexpr uint32_t sr_c = 1u << 0;
-        constexpr uint32_t sr_v = 1u << 1;
-        constexpr uint32_t sr_z = 1u << 2;
-        constexpr uint32_t sr_n = 1u << 3;
-        constexpr uint32_t sr_l = 1u << 6;
-        const bool source_sign = (source & (uint64_t{1} << 55)) != 0;
-        const bool accumulator_sign = (accumulator & (uint64_t{1} << 55)) != 0;
-        const bool result_sign = (result & (uint64_t{1} << 55)) != 0;
-        const bool overflow = (source_sign != accumulator_sign) &&
-                              (result_sign != accumulator_sign);
-        uint32_t status = registers_[57] & ~(sr_c | sr_v | sr_z | sr_n);
-        if ((raw_result & (uint64_t{1} << 56)) != 0) status |= sr_c;
-        if (overflow) status |= sr_v | sr_l;
-        if (result_sign) status |= sr_n;
-        if (result == 0) status |= sr_z;
-        registers_[57] = status;
-        registers_[10] = static_cast<uint32_t>((result >> 48) & 0xFF);
-        registers_[12] = static_cast<uint32_t>((result >> 24) & dsp_word_mask);
-        registers_[8] = static_cast<uint32_t>(result & dsp_word_mask);
-        write_data_register(static_cast<uint8_t>(parallel_destination), parallel_value);
-        advance_program_counter(program_counter_ + 1);
-        return StepResult::executed;
-    }
-
-    if ((instruction & 0x00FC0000) == 0x00200000 && (instruction & 0xFF) == 0) {
-        const uint32_t source = (instruction >> 13) & 0x1F;
-        const uint32_t destination = (instruction >> 8) & 0x1F;
-        const uint32_t value = (source == 14 || source == 15)
-            ? registers_[source == 14 ? 12 : 13] & dsp_word_mask
-            : registers_[source];
-        if (destination == 14 || destination == 15) {
-            const uint32_t accumulator = destination == 14 ? 8 : 9;
-            registers_[accumulator] = 0;
-            registers_[accumulator + 4] = value & dsp_word_mask;
-            registers_[accumulator + 2] = value & (1u << 23) ? 0xFF : 0;
-        } else {
-            const uint8_t width = register_widths[destination];
-            if (width != 0) {
-                registers_[destination] = value & ((uint32_t{1} << width) - 1);
+        const uint32_t value = read_data_register(source);
+        const uint8_t alu = instruction & 0xFF;
+        if (alu != 0) {
+            const uint8_t op = alu & 0x87;
+            if (!(alu & 0x40) || (op != 0 && op != 4 && op != 5)) {
+                return StepResult::unsupported_instruction;
             }
+            constexpr uint8_t operands[] = {4, 6, 5, 7}; // X0,Y0,X1,Y1
+            const Arithmetic operation = op == 0 ? Arithmetic::add :
+                op == 4 ? Arithmetic::subtract : Arithmetic::compare;
+            arithmetic_word(operation, (alu >> 3) & 1, registers_[operands[(alu >> 4) & 3]]);
         }
+        if (destination) write_data_register(destination, value);
         advance_program_counter(program_counter_ + 1);
         return StepResult::executed;
     }
@@ -981,22 +900,6 @@ ApuDspCore::StepResult ApuDspCore::step() {
         }
 
         advance_program_counter(next_address);
-        return StepResult::executed;
-    }
-
-    // The first parallel ALU instruction in the firmware startup path is CLR A.
-    if (instruction == 0x200013) {
-        registers_[8] = 0;  // A0
-        registers_[12] = 0; // A1
-        registers_[10] = 0; // A2
-        constexpr uint32_t sr_e = 1u << 5;
-        constexpr uint32_t sr_n = 1u << 3;
-        constexpr uint32_t sr_v = 1u << 1;
-        constexpr uint32_t sr_u = 1u << 4;
-        constexpr uint32_t sr_z = 1u << 2;
-        registers_[57] &= 0xFFFFu & ~(sr_e | sr_n | sr_v);
-        registers_[57] |= sr_u | sr_z;
-        advance_program_counter(program_counter_ + 1);
         return StepResult::executed;
     }
 

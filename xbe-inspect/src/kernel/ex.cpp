@@ -3,24 +3,19 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
-#include <malloc.h>
 #include <unordered_map>
 #include <mutex>
 
 static std::unordered_map<void*, size_t> pool_allocs;
 static std::mutex pool_allocs_mutex;
 
-static void track_pool(void* ptr, size_t size) {
-    if (!ptr) return;
-    std::lock_guard<std::mutex> lock(pool_allocs_mutex);
-    pool_allocs[ptr] = size;
-}
-
-static size_t get_pool_alloc(void* ptr) {
-    std::lock_guard<std::mutex> lock(pool_allocs_mutex);
-    auto it = pool_allocs.find(ptr);
-    if (it != pool_allocs.end()) return it->second;
-    return 0;
+static void* allocate_pool(uint32_t bytes) {
+    if (!bytes) return nullptr;
+    void* ptr = std::calloc(1, bytes);
+    if (!ptr) return nullptr;
+    std::lock_guard lock(pool_allocs_mutex);
+    pool_allocs.emplace(ptr, bytes);
+    return ptr;
 }
 
 extern "C" {
@@ -76,37 +71,24 @@ extern "C" {
 
     void* __attribute__((__stdcall__)) xbox_ExAllocatePool(uint32_t NumberOfBytes) {
         xbe::record_kernel_call(14);
-        void* ptr = malloc(NumberOfBytes + 4096);
-        if(ptr) memset(ptr, 0, NumberOfBytes + 4096);
-        track_pool(ptr, NumberOfBytes);
-        printf("[KERNEL] ExAllocatePool(Size: %u) -> Ptr: %p\\n", NumberOfBytes, ptr);
-        return ptr;
+        return allocate_pool(NumberOfBytes);
     }
 
-    void* __attribute__((__stdcall__)) xbox_ExAllocatePoolWithTag(uint32_t NumberOfBytes, uint32_t Tag) {
+    void* __attribute__((stdcall)) xbox_ExAllocatePoolWithTag(uint32_t bytes, uint32_t) {
         xbe::record_kernel_call(15);
-        void* ptr = malloc(NumberOfBytes + 4096);
-        if(ptr) memset(ptr, 0, NumberOfBytes + 4096);
-        track_pool(ptr, NumberOfBytes);
-        printf("[KERNEL] ExAllocatePoolWithTag(Size: %u, Tag: 0x%08X) -> Ptr: %p\\n", NumberOfBytes, Tag, ptr);
-        return ptr;
+        return allocate_pool(bytes);
     }
 
-    void __attribute__((__stdcall__)) xbox_ExFreePool(void* P) {
+    void __attribute__((stdcall)) xbox_ExFreePool(void* ptr) {
         xbe::record_kernel_call(17);
-        printf("[KERNEL] ExFreePool(Ptr: %p)\\n", P);
-        free(P);
+        std::lock_guard lock(pool_allocs_mutex);
+        if (pool_allocs.erase(ptr)) std::free(ptr);
     }
 
-    uint32_t __attribute__((__stdcall__)) xbox_ExQueryPoolBlockSize(void* PoolBlock) {
+    uint32_t __attribute__((stdcall)) xbox_ExQueryPoolBlockSize(void* ptr) {
         xbe::record_kernel_call(23);
-        size_t tracked = get_pool_alloc(PoolBlock);
-        if (tracked > 0) {
-            printf("[KERNEL] ExQueryPoolBlockSize(Ptr: %p) -> Size: %zu (Tracked)\\n", PoolBlock, tracked);
-            return (uint32_t)tracked;
-        }
-        uint32_t size = (uint32_t)malloc_usable_size(PoolBlock);
-        printf("[KERNEL] ExQueryPoolBlockSize(Ptr: %p) -> Size: %u (Fallback)\\n", PoolBlock, size);
-        return size;
+        std::lock_guard lock(pool_allocs_mutex);
+        const auto it = pool_allocs.find(ptr);
+        return it != pool_allocs.end() ? it->second : 0;
     }
 }

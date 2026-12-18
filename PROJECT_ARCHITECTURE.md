@@ -1,101 +1,53 @@
-# XXCL Project Architecture
+# XXCL architecture
 
-This document describes the current module boundaries and the compatibility approach. Xbox kernel export signatures and calling conventions are part of the external ABI and should remain stable while internal implementations are reorganized.
+XXCL runs trusted i386 XBE machine code in the host process. Kernel exports implement selected Xbox services. Devices consume the guest's own MMIO writes and memory structures. There is no sandbox. The VFS root only controls paths resolved through the file services.
 
-## Source layout
+## Build and ownership
 
-```text
-xbe-inspect/
-├── src/
-│   ├── loader.cpp                 # Maps XBE sections and resolves kernel imports
-│   ├── main.cpp                   # CLI, including isolated --hdd-root selection
-│   ├── kernel/
-│   │   ├── exports.cpp            # Ordinal-to-implementation registry
-│   │   ├── vfs.cpp/.hpp           # Xbox path, symbolic-link, drive and host-root mapping
-│   │   ├── io.cpp/.hpp            # File handles and Nt* file/volume operations
-│   │   ├── device_io.cpp/.hpp     # Device-control dispatch and device backends
-│   │   ├── handles.cpp/.hpp       # Shared file/thread kernel handle ownership
-│   │   ├── ps.cpp                 # Xbox process/thread compatibility
-│   │   ├── kpcr.cpp/.hpp          # Per-host-thread Xbox processor control region setup
-│   │   ├── mm.cpp                 # Xbox memory manager compatibility
-│   │   ├── physical_memory.cpp/.hpp # Host allocation ↔ Xbox physical address tracking
-│   │   ├── mmio.cpp/.hpp          # Trapped hardware-register writes and synchronous acknowledgements
-│   │   ├── nv2a_pfifo.hpp         # PFIFO state and bounded command/control decoding
-│   │   ├── apu.cpp/.hpp           # APU register state, MMIO queue and GP worker scheduling
-│   │   ├── apu_dsp.cpp/.hpp       # GP DSP memory and instruction subset
-│   │   ├── apu_dsp_dma.cpp/.hpp   # DSP DMA register actions and status
-│   │   ├── hal.cpp                # Hardware abstraction and fault compatibility
-│   │   └── ...                    # Other kernel export families
-│   └── video/                     # SDL window and host diagnostics overlay
-└── tests/
-    ├── vfs_contract_tests.cpp     # Host-root, path mapping and symbolic-link contracts
-    ├── io_contract_tests.cpp      # Handle, disposition, offset and query contracts
-    ├── mmio_contract_tests.cpp    # MMIO readiness, command acknowledgement and register writes
-    ├── apu_dsp_contract_tests.cpp # DSP instruction, peripheral and frame contracts
-    ├── apu_dsp_dma_contract_tests.cpp # DSP DMA register contracts
-    └── physical_memory_contract_tests.cpp # Physical range and reverse-translation contracts
-```
+`xxcl_core` is a C++20 static library shared by the executable and the contract tests. It owns the loader, kernel and devices. The executable adds the main loop and SDL2 renderer. CMake lists sources explicitly and applies the i386 ABI, four-byte caller stack realignment, frame pointers and large-file support consistently to all consumers.
 
-## I/O ownership boundaries
+| Module under `xbe-inspect/src` | Responsibility |
+| --- | --- |
+| `xbe.cpp`, `loader.cpp` | Check file ranges, map the image, install fault handlers, enter guest code |
+| `kernel.cpp`, `kernel/exports.cpp` | Bind data and callable imports, collect diagnostics, stop on unimplemented calls |
+| `kernel/kpcr.cpp`, `ps.cpp`, `handles.cpp` | Thread identity, TLS, lifetime and shared kernel handles |
+| `kernel/dispatcher.cpp`, `nt_time.cpp`, `critical_section.cpp`, `unwind.cpp` | Events, timers, interrupts, deferred callbacks, clocks, synchronization and limited x86 termination handling |
+| `kernel/vfs.cpp`, `io.cpp`, `device_io.cpp` | Path resolution, files, directories, volumes and device requests |
+| `kernel/mm.cpp`, `virtual_memory.cpp`, `physical_memory.cpp`, `guest_dma_memory.cpp` | Allocations, virtual memory, physical translation and shared CPU/GPU mappings |
+| `kernel/hal.cpp`, `mmio.cpp` | Device apertures, register side effects and interrupt status |
+| `kernel/apu*.cpp` | Audio register queues, scatter/gather DMA and DSP execution |
+| `kernel/nv2a.cpp`, `nv2a_pfifo.hpp`, `nv2a_graphics.cpp` | Per-channel submission, RAMHT, DMA objects, graphics state and frame ownership |
+| `kernel/nv2a_raster.cpp`, `nv2a_texture.cpp`, `nv2a_blit.cpp` | Software drawing, texture sampling and rectangular transfers |
+| `main.cpp`, `video/window.cpp` | Device and display scheduling, SDL events, presentation, diagnostics and readback |
 
-- **VFS** owns drive mappings, symbolic links, path normalization, traversal rejection, and configurable host-root translation. It does not perform file operations.
-- **Kernel handles** provide shared identity and close semantics for file and thread objects. Closing a thread handle releases its reference while the host thread can continue executing.
-- **File I/O** owns `NtCreateFile`, `NtOpenFile`, reads, writes, and supported file/volume information queries. Directory dispositions use directory creation/opening. HDD volume size queries expose 16 KiB FATX allocation units rather than host block size.
-- **Device I/O** dispatches device-control requests to device-specific backends. The CD-ROM backend handles the supported SCSI media page request and enforces read-only behavior; generic file operations do not contain game-title checks.
-- **Runtime root** defaults to `./hdd`; `--hdd-root <path>` selects an isolated root for integration runs.
+## Native execution
 
-## Execution and memory model
+The parser uses the [XBE header layout](https://xbdev.net/fileformats/xbe/NonOfficialXBEFileFormat.pdf). It checks the section and import ranges before binding addresses. Only the file-backed part of each section supplies code or imports. The loader reserves the declared image address without replacing existing mappings. Unimplemented imports have per-ordinal diagnostic stubs made executable after construction. The image itself still uses writable executable pages for native compatibility.
 
-The loader maps XBE sections, resolves kernel imports, initializes the Xbox KPCR,
-and invokes the guest entry point. The physical-memory service tracks bounded
-Xbox physical ranges and host allocations in both directions. Contiguous
-allocations used by the guest's DMA addressing are reserved inside a bounded
-address window; the NV2A worker resolves command addresses through registered
-allocations or the mapped physical-memory mirror.
+The [Xbox kernel declarations](https://github.com/XboxDev/nxdk/blob/master/lib/xboxkrnl/xboxkrnl.h) define guest layouts and calling conventions. An export may designate a variable, a stdcall function or a fastcall function. Keep argument widths, stack cleanup and register usage explicit. Each guest pthread installs an FS descriptor for its KPCR. The host keeps GS. The guest's stack metadata and TLS have separate backing from the actual pthread stack. A bootstrap thread and a system thread use the same setup. The creating thread attempts to pin guest execution to one CPU after launching the two device workers.
 
-MMIO write faults acknowledge synchronous device commands and queue APU writes.
-The APU worker owns GP state, delivers approximate frame events every 667
-microseconds, and executes a bounded 27,000-instruction DSP batch. This is
-bring-up scheduling, not cycle-accurate timing.
+Handle closure releases one reference. Running threads and object references may outlive a handle. Suspension uses a signal and futex and is best-effort during host calls. The dispatcher models notification and synchronization events, one-shot and periodic timers, a bounded DPC queue drain and callbacks at the relevant thread-local IRQL. A monotonic counter drives elapsed time. Calendar conversions use 100 ns intervals since 1601 UTC. SEH support covers a validated stack chain for [termination handlers](https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-rtlunwind). Nonlocal continuations and collided unwinds are unsupported.
 
-GP bootstrap loads 0x800 little-endian 24-bit program words from scratch memory.
-The running DSP receives live scratch-table address and limit changes. Pending
-DMA is retried on a later batch using the same range validation; EOL is asserted
-only after real completion. STOP, ABORT, and bootstrap cancel pending work.
-`ApuDspDma` owns descriptors, format handling and circular-offset writeback;
-`ApuDspCore` owns instruction execution, registers, flags and interrupts.
-Unknown instructions stop execution and remain visible in diagnostic snapshots.
+## Files and memory
 
-NV2A shares active USER and PFIFO DMA GET/PUT state and executes validated DMA
-JUMP control words. Method packets can be decoded independently, but the worker
-does not yet execute graphics methods or publish guest pixels. GET is not forced
-to PUT to bypass a guest wait.
+The VFS resolves drive letters, symbolic links and device paths. The default HDD root is `./hdd`. The DVD can have an independent read-only root. File services own directory cursors, create dispositions, offsets and completion events. Volume queries model 16 KiB HDD allocation units. Device-specific requests belong in the relevant backend. Use a temporary HDD for integration runs.
 
-`video/window.cpp` owns SDL rendering and the diagnostic overlay. The overlay
-reports host-loop timing, DSP snapshots and FIFO registers. Host FPS is not a
-guest render rate. Optional APU tracing is enabled with `XXCL_TRACE_APU=1`.
+A shared memory file backs the low 64 MiB cached and uncached mirrors. The upper DMA range reserves available 1 MiB chunks across all required aliases before SDL and guest thread startup. A host library may occupy a candidate chunk under ASLR. Such chunks remain unavailable. Allocators activate only requested pages. Device code resolves guest ranges through the registration service. GPU DMA borrows mappings under a registration lock for one packet. It never retains raw pointers to guest allocations across submissions. Virtual reservations, commits, decommits and releases are tracked separately.
 
-## Current integration checkpoint
+## Video path
 
-Verified on 30 October 2026:
+1. The guest writes a pushbuffer, RAMIN and USER DMA registers. The worker synchronizes the selected channel and decodes a bounded number of packets per pass.
+2. RAMHT resolves handles within the active channel. DMA object permissions, alignment, ranges and packet completeness are checked. Method words are copied before any operation that might alias the pushbuffer. A rejected operation leaves GET at its header.
+3. Each channel owns its graphics registers, inline vertices, flip indices and pending surface. A clear validates both targets before writing either. Supported linear surfaces include R5G6B5, X8/A8R8G8B8, Z16 and Z24S8. Drawing is a limited pretransformed path for rectangular primitives with texture sampling, modulation, component masks, tests and selected blending.
+4. Sampling covers base-level swizzled or pitched 32-bit color, [DXT1](https://learn.microsoft.com/en-us/windows/win32/direct3d9/opaque-and-1-bit-alpha-textures), [DXT3 and DXT5](https://learn.microsoft.com/en-us/windows/win32/direct3d9/textures-with-alpha-channels). Pitched textures use texel coordinates. The other formats use normalized coordinates. Arbitrary vertex programs, combiners, lighting, mip selection and indexed 3D geometry are outside this path.
+5. A flip copies the pending surface to an owned ARGB snapshot. Single-buffer clients can publish on completion of a submission. Vblank releases flip stalls. The worker exchanges only the latest completed image with the main thread. SDL performs upload, presentation and optional readback before the diagnostic overlay. Host FPS and guest flips measure different work.
 
-- A fresh isolated HDD launch requests firmware reboot; the second launch uses
-  the same root and starts the guest's GPU/DSP initialization.
-- NV2A processes the real DMA JUMP to `0x0470D000`. Earlier GDB evidence confirms
-  the guest passes its GET/PUT wait and reaches `0x001A3255`.
-- Live scratch mapping, pending-DMA retry, the signed `CMP X0,A` fix, direct-memory
-  JCLR/JSET, and immediate MOVEC to M0–M7 now have contract coverage.
-- The latest clean run passes DSP `PC=0x070` and stops at unsupported
-  `PC=0x072`, instruction `0x0461A0`; following words are `0x0462A0/0x0463A0`.
-  A diagnostic trace confirms the unsupported-instruction result.
-- The latest build and all eight CTest targets pass. The command `./xxcl`
-  launches the rebuilt `xbe-inspect/build/xbe-inspect` target.
-- Completion of the guest's audio wait is not yet proven, and no game image has
-  been rendered. The next instruction is recorded for the next development task.
+The [NV2A method definitions](https://github.com/XboxDev/nxdk/blob/master/lib/pbkit/nv_regs.h) are a reference for register values. Several state setters only retain their values. A successful register write alone does not establish that a draw mode is supported.
 
-Historical intermediate checkpoints are recorded in Git and `STATUS.md`.
-`SESSION_HANDOFF.md` contains the current resume instructions and run commands.
+## Audio and MMIO
 
-The architecture goal is reusable Xbox compatibility across titles. Keep
-device protocol behavior in device backends and preserve kernel export calling
-conventions; do not introduce title-specific branches into generic services.
+The loader traps writes to selected protected pages and single-steps the original instruction. Keep signal handlers free of locks, allocation and device callbacks into guest code. The APU consumes queued writes outside the handler. SGE paths validate the descriptor window and pages before copying. The GP DSP bootstraps from guest scratch data. Live changes to the SGE limit allow a pending DMA to retry. Its frame budget approximates 32 samples at 48 kHz and is not cycle accurate. Use the [DSP56300 manual](https://www.nxp.com/docs/en/reference-manual/DSP56300FM.pdf) for opcode behavior. A completed startup wait does not establish audio output.
+
+## Verification
+
+See [README](README.md) for build and launch commands and [STATUS](STATUS.md) for the current integration boundary. Tests use constructed memory, original guest instructions and temporary files. The first-frame test exercises actual XBE loading, native CPU execution, DMA, PFIFO, graphics, SDL presentation and pixel readback. Keep game data, extracted buffers and generated XBE images out of Git.

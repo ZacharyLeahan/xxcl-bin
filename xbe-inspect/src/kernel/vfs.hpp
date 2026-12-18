@@ -5,6 +5,7 @@ namespace xbe {
 namespace kernel {
 
 void vfs_init();
+void vfs_set_dvd_root(const std::string& root);
 void vfs_set_host_root(const std::string& root);
 std::string vfs_translate_path(const std::string& xbox_path);
 bool vfs_is_cdrom_path(const std::string& xbox_path);

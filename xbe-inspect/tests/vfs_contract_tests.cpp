@@ -51,6 +51,15 @@ int main() {
             throw std::runtime_error("VFS drive classification did not identify optical media");
         }
 
+        vfs_register_symlink("\\??\\T:", "\\Device\\Harddisk0\\partition1\\TDATA\\Title");
+        expect_equal(vfs_translate_path("t:\\save.bin"), (root / "E/TDATA/Title/save.bin").string(),
+                     "drive letter resolves a title-specific symbolic link");
+        expect_equal(vfs_translate_path("T:\\..\\other"), "", "title drive cannot traverse upwards");
+        xbe::kernel::vfs_delete_symlink("t:");
+        expect_equal(vfs_translate_path("T:\\save.bin"), "", "deleted symbolic link");
+        xbe::kernel::vfs_set_dvd_root((root / "Disc").string());
+        expect_equal(vfs_translate_path("D:\\Media\\test"), (root / "Disc/Media/test").string(),
+                     "separate optical media root");
         expect_equal(vfs_translate_path("\\Device\\Unknown\\file"), "", "unknown device rejection");
         expect_equal(vfs_translate_path("D:\\..\\..\\outside"), "", "host-root traversal rejection");
     } catch (const std::exception& ex) {

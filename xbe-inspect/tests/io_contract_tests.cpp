@@ -14,14 +14,6 @@
 namespace fs = std::filesystem;
 using namespace xbe::kernel;
 
-namespace xbe {
-void record_kernel_call(uint32_t) {}
-}
-
-extern "C" int32_t __attribute__((__stdcall__)) xbox_KeSetEvent(void*, int32_t, uint8_t) {
-    return 0;
-}
-
 static void expect_status(NTSTATUS actual, NTSTATUS expected, const char* behavior) {
     if (actual != expected) {
         throw std::runtime_error(std::string(behavior) + ": expected status 0x" +
@@ -61,7 +53,7 @@ int main() {
             static_cast<uint16_t>(existing_directory_path.size()), existing_directory_path.data()};
         OBJECT_ATTRIBUTES existing_directory_attributes = object_attributes(existing_directory_name);
         expect_status(xbox_NtCreateFile(&handle, 0x00100001, &existing_directory_attributes,
-                      &iosb, nullptr, 0x80, 3, 3, 0x4021, nullptr, 0), 0,
+                      &iosb, nullptr, 0x80, 3, 3, 0x4021), 0,
                       "FILE_OPEN_IF opens an existing directory");
         if (iosb.Information != 1) throw std::runtime_error("FILE_OPEN_IF did not report an opened directory");
         expect_status(xbox_NtClose(handle), 0, "NtClose closes a directory handle");
@@ -71,7 +63,7 @@ int main() {
             static_cast<uint16_t>(new_directory_path.size()), new_directory_path.data()};
         OBJECT_ATTRIBUTES new_directory_attributes = object_attributes(new_directory_name);
         expect_status(xbox_NtCreateFile(&handle, 0x00100001, &new_directory_attributes,
-                      &iosb, nullptr, 0x80, 3, 3, 0x4021, nullptr, 0), 0,
+                      &iosb, nullptr, 0x80, 3, 3, 0x4021), 0,
                       "FILE_OPEN_IF creates a missing directory");
         if (!fs::is_directory(root / "E" / "NEW_DIR") || iosb.Information != 2) {
             throw std::runtime_error("FILE_OPEN_IF did not create a directory");
@@ -89,31 +81,31 @@ int main() {
         OBJECT_ATTRIBUTES file_attributes = object_attributes(file_name);
         handle = nullptr;
         expect_status(xbe::kernel::xbox_NtCreateFile(&handle, 0x40000000, &file_attributes, &iosb, nullptr,
-                      0, 0, 2, 0, nullptr, 0), static_cast<NTSTATUS>(0xC0000035),
+                      0, 0, 2, 0), static_cast<NTSTATUS>(0xC0000035),
                       "FILE_CREATE rejects an existing file");
         if (handle != nullptr) throw std::runtime_error("FILE_CREATE returned a handle for an existing file");
 
         expect_status(xbe::kernel::xbox_NtCreateFile(&handle, 0xC0000000, &file_attributes, &iosb, nullptr,
-                      0, 0, 4, 0, nullptr, 0), 0, "FILE_OVERWRITE opens existing file");
+                      0, 0, 4, 0), 0, "FILE_OVERWRITE opens existing file");
         if (fs::file_size(file_path) != 0) throw std::runtime_error("FILE_OVERWRITE did not truncate the existing file");
 
         const char replacement[] = "xy";
         int64_t offset = 2;
         expect_status(xbe::kernel::xbox_NtWriteFile(handle, nullptr, nullptr, nullptr, &iosb,
-                      const_cast<char*>(replacement), 2, &offset, nullptr), 0, "NtWriteFile writes at explicit offsets");
+                      const_cast<char*>(replacement), 2, &offset), 0, "NtWriteFile writes at explicit offsets");
         if (iosb.Information != 2) throw std::runtime_error("NtWriteFile returned the wrong byte count");
 
         int64_t read_offset = 2;
         char read_buffer[3]{};
         expect_status(xbe::kernel::xbox_NtReadFile(handle, nullptr, nullptr, nullptr, &iosb,
-                      read_buffer, 2, &read_offset, nullptr), 0, "NtReadFile reads at explicit offsets");
+                      read_buffer, 2, &read_offset), 0, "NtReadFile reads at explicit offsets");
         if (std::string(read_buffer, 2) != "xy" || iosb.Information != 2) {
             throw std::runtime_error("NtReadFile returned the wrong bytes or byte count");
         }
 
         char sequential_read[4]{};
         expect_status(xbe::kernel::xbox_NtReadFile(handle, nullptr, nullptr, nullptr, &iosb,
-                      sequential_read, sizeof(sequential_read), nullptr, nullptr), 0,
+                      sequential_read, sizeof(sequential_read), nullptr), 0,
                       "NtReadFile advances the current file position");
         if (iosb.Information != 4 || sequential_read[0] != 0 || sequential_read[1] != 0 ||
             sequential_read[2] != 'x' || sequential_read[3] != 'y') {
@@ -121,7 +113,7 @@ int main() {
         }
         const char sequential_write[] = "z";
         expect_status(xbe::kernel::xbox_NtWriteFile(handle, nullptr, nullptr, nullptr, &iosb,
-                      const_cast<char*>(sequential_write), 1, nullptr, nullptr), 0,
+                      const_cast<char*>(sequential_write), 1, nullptr), 0,
                       "NtWriteFile advances the current file position");
 
         struct StandardInformation {
@@ -147,7 +139,7 @@ int main() {
                               static_cast<uint16_t>(disc_file_name_text.size()), disc_file_name_text.data()};
         OBJECT_ATTRIBUTES disc_file_attributes = object_attributes(disc_file_name);
         expect_status(xbe::kernel::xbox_NtCreateFile(&write_handle, 0x40000000, &disc_file_attributes, &iosb,
-                      nullptr, 0, 0, 1, 0, nullptr, 0), static_cast<NTSTATUS>(0xC00000A2),
+                      nullptr, 0, 0, 1, 0), static_cast<NTSTATUS>(0xC00000A2),
                       "CD-ROM paths reject write access");
         if (write_handle != nullptr || fs::file_size(disc_file_path) != 4) {
             throw std::runtime_error("CD-ROM write request changed the disc file");
@@ -157,7 +149,7 @@ int main() {
                       &disc_file_attributes, &iosb, 0, 0), 0, "CD-ROM opens for reading");
         const char denied_write[] = "x";
         expect_status(xbe::kernel::xbox_NtWriteFile(read_only_disc_handle, nullptr, nullptr, nullptr,
-                      &iosb, const_cast<char*>(denied_write), 1, nullptr, nullptr),
+                      &iosb, const_cast<char*>(denied_write), 1, nullptr),
                       static_cast<NTSTATUS>(0xC00000A2), "NtWriteFile rejects CD-ROM handles");
         xbe::kernel::xbox_NtClose(read_only_disc_handle);
 
@@ -177,7 +169,7 @@ int main() {
 
         expect_status(xbe::kernel::xbox_NtClose(handle), 0, "NtClose closes tracked handles");
         expect_status(xbe::kernel::xbox_NtReadFile(handle, nullptr, nullptr, nullptr, &iosb,
-                      read_buffer, 2, &read_offset, nullptr), static_cast<NTSTATUS>(0xC0000008),
+                      read_buffer, 2, &read_offset), static_cast<NTSTATUS>(0xC0000008),
                       "closed handles are rejected");
         expect_status(xbe::kernel::xbox_NtClose(handle), static_cast<NTSTATUS>(0xC0000008),
                       "NtClose rejects already closed handles");
@@ -219,6 +211,48 @@ int main() {
                       &iosb, 0xDEADBEEF, request, sizeof(request), nullptr, 0),
                       static_cast<NTSTATUS>(0xC00000BB), "unsupported CD-ROM controls are rejected");
         xbe::kernel::xbox_NtClose(cdrom_handle);
+
+        // The DVD mount must be independent from the writable HDD. Enumeration
+        // uses a per-handle cursor and returns the Xbox byte-string layout.
+        const auto external = root / "mounted-disc";
+        fs::create_directory(external);
+        std::ofstream(external / "sample.TxT") << "abc";
+        std::ofstream(external / "other.bin") << "ignored";
+        vfs_set_dvd_root(external.string());
+        vfs_register_symlink("\\??\\D:", "\\Device\\CdRom0");
+        expect_status(xbox_NtOpenFile(&cdrom_handle, 0x80000000, &drive_attributes, &iosb, 0, 1),
+                      0, "open external disc for enumeration");
+        void* event = nullptr;
+        expect_status(xbox_NtCreateEvent(&event, nullptr, 1, 0), 0, "directory event");
+        char pattern[] = "*.txt";
+        STRING filter{5, 6, pattern};
+        unsigned char entry[96]{};
+        const auto query = [&](uint32_t length, bool restart) {
+            return xbox_NtQueryDirectoryFile(cdrom_handle, event, nullptr, nullptr, &iosb,
+                                              entry, length, 1, &filter, restart);
+        };
+        expect_status(query(63, false), static_cast<NTSTATUS>(0xC0000004), "short directory header");
+        expect_status(query(66, false), static_cast<NTSTATUS>(0x80000005), "short file name");
+        expect_status(xbox_NtClearEvent(event), 0, "clear completion");
+        expect_status(query(sizeof(entry), false), 0, "retry same entry after overflow");
+        const int64_t zero = 0;
+        expect_status(xbox_NtWaitForSingleObject(event, 0, &zero), 0, "directory completion signals event");
+        uint64_t size, allocation;
+        uint32_t name_length;
+        std::memcpy(&size, entry + 40, sizeof(size));
+        std::memcpy(&allocation, entry + 48, sizeof(allocation));
+        std::memcpy(&name_length, entry + 60, sizeof(name_length));
+        if (iosb.Information != 74 || size != 3 || allocation != 2048 || name_length != 10 ||
+            std::memcmp(entry + 64, "sample.TxT", 10)) {
+            throw std::runtime_error("directory metadata, filtering, or filename length");
+        }
+        expect_status(query(sizeof(entry), false), static_cast<NTSTATUS>(0x80000006), "directory exhausted");
+        expect_status(query(sizeof(entry), true), 0, "restart directory scan");
+        expect_status(xbox_NtClose(event), 0, "close directory event");
+        expect_status(xbox_NtClose(cdrom_handle), 0, "close directory cursor");
+        expect_status(xbox_NtCreateFile(&write_handle, 0x40000000, &disc_file_attributes, &iosb,
+                      nullptr, 0, 0, 2, 0), static_cast<NTSTATUS>(0xC00000A2), "mounted disc stays read-only");
+        if (fs::exists(external / "item.bin")) throw std::runtime_error("disc file created");
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         fs::remove_all(root);

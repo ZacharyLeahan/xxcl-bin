@@ -3,6 +3,10 @@
 #include <cerrno>
 #include <cstdint>
 #include <map>
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <csignal>
+#include <ucontext.h>
 #include <mutex>
 #include <unistd.h>
 
@@ -11,11 +15,18 @@ namespace xbe::kernel {
 namespace {
 
 struct HandleRecord {
-    bool thread;
+    std::shared_ptr<ThreadObject> thread;
     FileHandleRecord file;
     pthread_t pthread;
+    std::shared_ptr<Event> event{};
 };
 
+struct ThreadReference {
+    std::shared_ptr<ThreadObject> thread;
+    unsigned count = 0;
+};
+
+std::map<void*, ThreadReference> references;
 std::map<void*, HandleRecord> g_handles;
 std::mutex g_handles_mutex;
 uintptr_t g_next_handle = 0x10000;
@@ -29,18 +40,196 @@ void* allocate_handle(const HandleRecord& record) {
 
 } // namespace
 
-void* register_file_handle(int fd, bool cdrom) {
-    return allocate_handle({false, {fd, cdrom}, {}});
+void* register_file_handle(int fd, bool cdrom, std::shared_ptr<DirectoryCursor> cursor) {
+    return allocate_handle({nullptr, {fd, cdrom, std::move(cursor)}, {}});
 }
 
-void* register_thread_handle(pthread_t thread) {
-    return allocate_handle({true, {-1, false}, thread});
+void* register_thread_handle(pthread_t thread, std::shared_ptr<ThreadObject> object) {
+    return allocate_handle({std::move(object), {-1, false}, thread});
+}
+
+namespace {
+thread_local std::shared_ptr<ThreadObject> current;
+thread_local ThreadObject* signal_thread = nullptr;
+uintptr_t guest_start = 0;
+size_t guest_size = 0;
+
+void park(ThreadObject& thread) {
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
+    while (const uint32_t count = thread.suspend_count.load()) {
+        syscall(SYS_futex, &thread.suspend_count, FUTEX_WAIT_PRIVATE, count, nullptr, nullptr, 0);
+    }
+}
+
+void on_suspend(int, siginfo_t*, void* raw) {
+    const auto pc = static_cast<uintptr_t>(static_cast<ucontext_t*>(raw)->uc_mcontext.gregs[REG_EIP]);
+    // Never park inside a host syscall or while holding a kernel lock.
+    if (!signal_thread || pc - guest_start >= guest_size) return;
+    const int saved = errno;
+    park(*signal_thread);
+    errno = saved;
+}
+
+std::shared_ptr<ThreadObject> find_thread_locked(void* handle, pthread_t& id) {
+    if (reinterpret_cast<uintptr_t>(handle) == 0xFFFFFFFE) {
+        id = pthread_self();
+        return current;
+    }
+    const auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return {};
+    id = it->second.pthread;
+    return it->second.thread;
+}
+} // namespace
+
+void install_thread_suspend_handler(uintptr_t image_start, size_t image_size) {
+    guest_start = image_start;
+    guest_size = image_size;
+    struct sigaction action{};
+    action.sa_sigaction = on_suspend;
+    action.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGUSR2, &action, nullptr);
+}
+
+void enter_guest_thread(std::shared_ptr<ThreadObject> thread) {
+    current = std::move(thread);
+    signal_thread = current.get();
+    park(*current);
+}
+
+void leave_guest_thread() {
+    signal_thread = nullptr;
+    current->finished = true;
+    xbox_KeSetEvent(&current->completion, 0, false);
+    current.reset();
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_NtSuspendThread(void* handle, uint32_t* previous) {
+    pthread_t id{};
+    std::unique_lock lock(g_handles_mutex);
+    auto thread = find_thread_locked(handle, id);
+    if (!thread || thread->finished) return static_cast<int32_t>(0xC0000008);
+    if (thread->suspend_count >= 127) return static_cast<int32_t>(0xC000004A);
+    const uint32_t count = thread->suspend_count++;
+    if (previous) *previous = count;
+    lock.unlock();
+    if (pthread_equal(id, pthread_self())) park(*thread);
+    else if (count == 0 && guest_size) pthread_kill(id, SIGUSR2);
+    return 0;
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_NtResumeThread(void* handle, uint32_t* previous) {
+    std::lock_guard lock(g_handles_mutex);
+    pthread_t id{};
+    auto thread = find_thread_locked(handle, id);
+    if (!thread) return static_cast<int32_t>(0xC0000008);
+    const uint32_t count = thread->suspend_count;
+    if (previous) *previous = count;
+    if (count && !--thread->suspend_count) {
+        syscall(SYS_futex, &thread->suspend_count, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
+    }
+    return 0;
+}
+
+uint32_t xbox_PsThreadObjectType[8]{};
+
+extern "C" int32_t __attribute__((stdcall)) xbox_ObReferenceObjectByHandle(
+    void* handle, void* type, void** output) {
+    if (!output) return static_cast<int32_t>(0xC000000D);
+    *output = nullptr;
+    std::lock_guard lock(g_handles_mutex);
+    pthread_t id{};
+    const auto thread = find_thread_locked(handle, id);
+    if (!thread && !g_handles.count(handle)) return static_cast<int32_t>(0xC0000008);
+    if (!thread || (type && type != xbox_PsThreadObjectType)) {
+        return static_cast<int32_t>(0xC0000024);
+    }
+    *output = thread->guest.data();
+    auto& ref = references[*output];
+    ref.thread = thread;
+    ++ref.count;
+    return 0;
+}
+
+extern "C" void __attribute__((fastcall)) xbox_ObfDereferenceObject(void* object) {
+    std::lock_guard lock(g_handles_mutex);
+    const auto it = references.find(object);
+    if (it != references.end() && !--it->second.count) references.erase(it);
+}
+
+static std::shared_ptr<ThreadObject> referenced_thread(void* object) {
+    std::lock_guard lock(g_handles_mutex);
+    const auto it = references.find(object);
+    return it == references.end() ? nullptr : it->second.thread;
+}
+
+// Guest priority metadata is independent of the Linux scheduling policy.
+extern "C" int32_t __attribute__((stdcall)) xbox_KeSetBasePriorityThread(void* object, int32_t value) {
+    const auto thread = referenced_thread(object);
+    return thread ? thread->base_increment.exchange(value) : 0;
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_KeQueryBasePriorityThread(void* object) {
+    const auto thread = referenced_thread(object);
+    return thread ? thread->base_increment.load() : 0;
+}
+
+extern "C" uint32_t __attribute__((stdcall)) xbox_KeSetDisableBoostThread(void* object, uint32_t value) {
+    const auto thread = referenced_thread(object);
+    return thread && thread->disable_boost.exchange(value != 0);
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_NtCreateEvent(
+    void** output, void* attributes, uint32_t type, uint8_t initial) {
+    if (!output || type > 1) return static_cast<int32_t>(0xC000000D);
+    *output = nullptr;
+    if (attributes) return static_cast<int32_t>(0xC00000BB);
+    auto event = std::make_shared<Event>();
+    event->type = type;
+    event->state = initial != 0;
+    *output = allocate_handle({nullptr, {-1, false}, {}, event});
+    return 0;
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_NtClearEvent(void* handle) {
+    std::lock_guard lock(g_handles_mutex);
+    const auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.event) return static_cast<int32_t>(0xC0000008);
+    clear_event(*it->second.event);
+    return 0;
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_NtSetEvent(void* handle, int32_t* previous) {
+    std::lock_guard lock(g_handles_mutex);
+    const auto it = g_handles.find(handle);
+    if (it == g_handles.end() || !it->second.event) return static_cast<int32_t>(0xC0000008);
+    const int32_t state = xbox_KeSetEvent(it->second.event.get(), 0, false);
+    if (previous) *previous = state;
+    return 0;
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_NtWaitForSingleObjectEx(
+    void* handle, uint32_t mode, uint8_t alertable, const int64_t* timeout) {
+    std::unique_lock lock(g_handles_mutex);
+    const auto it = g_handles.find(handle);
+    if (it == g_handles.end()) return static_cast<int32_t>(0xC0000008);
+    const auto record = it->second;
+    lock.unlock();
+    auto* event = record.thread ? &record.thread->completion : record.event.get();
+    if (!event) return static_cast<int32_t>(0xC0000024);
+    return xbox_KeWaitForSingleObject(event, 0, mode, alertable, timeout);
+}
+
+extern "C" int32_t __attribute__((stdcall)) xbox_NtWaitForSingleObject(
+    void* handle, uint8_t alertable, const int64_t* timeout) {
+    return xbox_NtWaitForSingleObjectEx(handle, 0, alertable, timeout);
 }
 
 bool lookup_file_handle(void* handle, FileHandleRecord& record) {
     std::lock_guard<std::mutex> lock(g_handles_mutex);
     const auto it = g_handles.find(handle);
-    if (it == g_handles.end() || it->second.thread) return false;
+    if (it == g_handles.end() || it->second.file.fd < 0) return false;
     record = it->second.file;
     return true;
 }
@@ -54,7 +243,7 @@ int close_kernel_handle(void* handle) {
         record = it->second;
         g_handles.erase(it);
     }
-    if (record.thread) return 0;
+    if (record.thread || record.event) return 0;
     return close(record.file.fd) == 0 ? 0 : errno;
 }
 

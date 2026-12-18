@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -27,27 +28,26 @@ struct Header {
     uint32_t entry_point;
     uint32_t tls_directory_address;
     uint32_t pe_stack_commit;
-    uint32_t pe_stack_reserve;
     uint32_t pe_heap_commit;
     uint32_t pe_heap_reserve;
     uint32_t pe_image_base;
     uint32_t pe_image_size;
     uint32_t pe_checksum;
     uint32_t pe_timedatestamp;
-    uint32_t debug_pathname_address; // 0x150
-    uint32_t debug_filename_address; // 0x154
-    uint32_t debug_unicode_filename_address; // 0x158
-    uint32_t cg_logo_address; // 0x15C
-    uint32_t cg_logo_size; // 0x160
-    uint32_t kernel_image_thunk_address; // 0x164
-    uint32_t non_kernel_import_dir_address; // 0x168
-    uint32_t number_of_library_versions; // 0x16C
-    uint32_t library_versions_address; // 0x170
-    uint32_t kernel_library_version_address; // 0x174
-    uint32_t xapi_library_version_address; // 0x178
-    uint32_t logo_bitmap_address; // 0x17C
-    uint32_t logo_bitmap_size; // 0x180
+    uint32_t debug_pathname_address;
+    uint32_t debug_filename_address;
+    uint32_t debug_unicode_filename_address;
+    uint32_t kernel_image_thunk_address;
+    uint32_t non_kernel_import_dir_address;
+    uint32_t number_of_library_versions;
+    uint32_t library_versions_address;
+    uint32_t kernel_library_version_address;
+    uint32_t xapi_library_version_address;
+    uint32_t logo_bitmap_address;
+    uint32_t logo_bitmap_size;
 };
+static_assert(sizeof(Header) == 0x178);
+static_assert(offsetof(Header, kernel_image_thunk_address) == 0x158);
 
 struct Certificate {
     uint32_t size;
@@ -93,12 +93,15 @@ struct ParseResult {
     std::string error_message;
 
     uint32_t base_address;
+    uint32_t header_size;
+    uint32_t image_size;
+    uint32_t entry_point;
     uint32_t entry_point_raw;
     uint32_t entry_point_retail;
     uint32_t entry_point_debug;
     
     uint32_t kernel_thunk_address_raw;
-    uint32_t kernel_thunk_address_retail;
+    uint32_t kernel_thunk_address;
     std::vector<uint32_t> kernel_imports;
     
     std::string title_name;

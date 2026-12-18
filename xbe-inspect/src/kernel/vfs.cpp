@@ -3,6 +3,7 @@
 #include <cctype>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <utility>
 
 namespace xbe {
@@ -11,10 +12,20 @@ namespace kernel {
 namespace fs = std::filesystem;
 
 static std::map<std::string, std::string> g_symlinks;
+static std::mutex links_mutex;
+static fs::path g_dvd_root;
 static fs::path g_host_root = "./hdd";
 
 static std::string normalize_separators(std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
+    // Object manager links and DOS drive names share one namespace.
+    if (path.starts_with("/?" "?/")) path.erase(0, 4);
+    return path;
+}
+
+static std::string link_key(std::string path) {
+    path = normalize_separators(std::move(path));
+    for (char& c : path) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return path;
 }
 
@@ -43,12 +54,12 @@ static bool is_safe_relative_path(const std::string& path) {
 
 static std::string resolve_symbolic_links(std::string path) {
     path = normalize_separators(std::move(path));
+    std::lock_guard lock(links_mutex);
     for (size_t depth = 0; depth < 16; ++depth) {
         bool resolved = false;
         for (const auto& [link, target] : g_symlinks) {
-            const std::string normalized_link = normalize_separators(link);
-            if (!has_path_prefix(path, normalized_link)) continue;
-            path = normalize_separators(target) + path.substr(normalized_link.size());
+            if (!has_path_prefix(path, link)) continue;
+            path = target + path.substr(link.size());
             resolved = true;
             break;
         }
@@ -60,8 +71,19 @@ static std::string resolve_symbolic_links(std::string path) {
 void vfs_init() {
     fs::create_directories(g_host_root / "E" / "UDATA");
     fs::create_directories(g_host_root / "E" / "TDATA");
-    fs::create_directories(g_host_root / "D");
+    if (g_dvd_root.empty()) fs::create_directories(g_host_root / "D");
     fs::create_directories(g_host_root / "C");
+}
+
+void vfs_set_dvd_root(const std::string& root) {
+    g_dvd_root = root;
+}
+
+static std::string drive_path(char drive, const std::string& relative) {
+    if (!is_safe_relative_path(relative)) return {};
+    const fs::path root = drive == 'D' && !g_dvd_root.empty()
+        ? g_dvd_root : g_host_root / std::string(1, drive);
+    return (root / fs::path(relative)).lexically_normal().string();
 }
 
 void vfs_set_host_root(const std::string& root) {
@@ -93,8 +115,7 @@ std::string vfs_translate_path(const std::string& xbox_path) {
         const std::string prefix = mapping.device_path;
         if (has_path_prefix(lower_path, prefix)) {
             const std::string relative = strip_leading_slashes(path.substr(prefix.size()));
-            if (!is_safe_relative_path(relative)) return "";
-            return (g_host_root / std::string(1, mapping.drive) / fs::path(relative)).lexically_normal().string();
+            return drive_path(mapping.drive, relative);
         }
     }
 
@@ -103,8 +124,7 @@ std::string vfs_translate_path(const std::string& xbox_path) {
         const char drive = static_cast<char>(std::toupper(static_cast<unsigned char>(path[0])));
         if (drive == 'C' || drive == 'D' || drive == 'E') {
             const std::string relative = strip_leading_slashes(path.substr(2));
-            if (!is_safe_relative_path(relative)) return "";
-            return (g_host_root / std::string(1, drive) / fs::path(relative)).lexically_normal().string();
+            return drive_path(drive, relative);
         }
     }
 
@@ -123,14 +143,13 @@ bool vfs_is_cdrom_path(const std::string& xbox_path) {
 }
 
 void vfs_register_symlink(const std::string& link, const std::string& target) {
-    g_symlinks[normalize_separators(link)] = normalize_separators(target);
+    std::lock_guard lock(links_mutex);
+    g_symlinks[link_key(link)] = normalize_separators(target);
 }
 
 void vfs_delete_symlink(const std::string& link) {
-    auto it = g_symlinks.find(normalize_separators(link));
-    if (it != g_symlinks.end()) {
-        g_symlinks.erase(it);
-    }
+    std::lock_guard lock(links_mutex);
+    g_symlinks.erase(link_key(link));
 }
 
 } // namespace kernel

@@ -50,13 +50,18 @@ struct Nv2aDebugStats {
     uint32_t fifo_put = 0;
     uint32_t fifo_status = 0;
     uint64_t pending_updates = 0;
+    uint64_t draws = 0;
+    uint64_t flips = 0;
     uint32_t last_pending_get = 0;
     uint32_t last_pending_put = 0;
     bool worker_running = false;
 };
 
-void nv2a_init_mmio();
-void nv2a_start_worker();
+struct Nv2aFrame;
+Nv2aFrame nv2a_take_frame();
+void nv2a_vblank();
+bool nv2a_init_mmio();
+bool nv2a_start_worker();
 void nv2a_stop_worker();
 Nv2aDebugStats nv2a_debug_stats();
 

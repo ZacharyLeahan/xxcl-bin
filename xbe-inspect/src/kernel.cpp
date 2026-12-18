@@ -1,6 +1,8 @@
 #include "kernel.hpp"
 #include "kernel/exports.hpp"
 #include <iostream>
+#include <atomic>
+#include <cstdio>
 #include <sys/mman.h>
 #include <cstring>
 #include <cerrno>
@@ -10,8 +12,8 @@
 namespace xbe {
 
 static std::chrono::time_point<std::chrono::high_resolution_clock> g_start_time;
-static uint64_t g_kernel_call_count = 0;
-static uint32_t g_last_ordinal = 0;
+static std::atomic<uint64_t> g_kernel_call_count{0};
+static std::atomic<uint32_t> g_last_ordinal{0};
 
 void start_execution_timer() {
     g_start_time = std::chrono::high_resolution_clock::now();
@@ -20,8 +22,8 @@ void start_execution_timer() {
 }
 
 void record_kernel_call(uint32_t ordinal) {
-    g_kernel_call_count++;
-    g_last_ordinal = ordinal;
+    g_kernel_call_count.fetch_add(1, std::memory_order_relaxed);
+    g_last_ordinal.store(ordinal, std::memory_order_relaxed);
 }
 
 void print_execution_stats() {
@@ -35,111 +37,54 @@ void print_execution_stats() {
     std::cout << "\033[1;36m-------------------------------------------\033[0m\n";
 }
 
-void unresolved_stub(int ordinal) {
-    uint32_t* esp_ptr;
-    asm volatile("mov %%ebp, %0" : "=r"(esp_ptr)); 
-    // Wait, unresolved_stub uses EBP for its frame.
-    // So esp_ptr (EBP) points to saved EBP.
-    // [EBP+0] = saved EBP
-    // [EBP+4] = return address (to trampoline)
-    // [EBP+8] = ordinal
-    // The trampoline did: pushad (32 bytes). Before pushad, return address to game was on stack.
-    // So the return address to the game is at EBP + 8 (ordinal) + 32 (pushad) + 4 (return address from call unresolved_stub)
-    
-    // Let's just use __builtin_return_address(0) which is trampoline, and __builtin_frame_address(1)? No.
-    // Let's do it safely:
-    uint32_t ebp_val;
-    asm volatile("mov %%ebp, %0" : "=r"(ebp_val));
-    uint32_t* ebp_ptr = (uint32_t*)ebp_val;
-    
-    // ebp_ptr[0] = saved EBP
-    // ebp_ptr[1] = return address to trampoline
-    // ebp_ptr[2] = ordinal
-    // Actually, trampoline doesn't set up EBP.
-    
+[[noreturn]] void unresolved_stub(int ordinal) {
     record_kernel_call(ordinal);
-    std::cout << "\n\033[1;31m[UNIMPLEMENTED ORDINAL]\033[0m Ordinal " << std::dec << ordinal << " cagrildi!\n";
-    
-    // To find the return address to the game, let's just dump the stack upwards from EBP
-    uint32_t ret_addr; asm volatile("mov 4(%%ebp), %0" : "=r"(ret_addr)); std::cout << "\n[UNRESOLVED_STUB] Return Address: 0x" << std::hex << ret_addr << "\n[STACK DUMP FROM UNRESOLVED_STUB]:\n";
-    for(int i = 0; i < 20; i++) {
-        std::cout << "EBP+" << (i*4) << ": 0x" << std::hex << ebp_ptr[i] << "\n";
-    }
-    
+    std::fprintf(stderr, "[UNIMPLEMENTED ORDINAL] %d (%s)\n", ordinal,
+                 kernel::get_kernel_export_name(ordinal));
     print_execution_stats();
-    std::cout << "Yurutme desteklenmeyen ordinal yuzunden guvenli sekilde durduruldu.\n";
-    exit(1);
+    // Other guest threads may still be using kernel services.
+    std::_Exit(1);
 }
 
-static uint8_t* trampolines = nullptr;
-
-void resolve_kernel_imports(const ParseResult& res, uintptr_t delta) {
-    if (res.kernel_imports.empty()) return;
-
-    if (!trampolines) {
-        // 32-bit ortamda her mmap 32-bit alanina duser, MAP_32BIT tanimsiz veya gereksizdir.
-        trampolines = (uint8_t*)mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, 
-                                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (trampolines == MAP_FAILED) {
-            std::cerr << "[KERNEL] Trampoline alani ayrilamadi! Hata: " << strerror(errno) << "\n";
-            return;
-        }
-    }
-
-    uint32_t* thunk_table = reinterpret_cast<uint32_t*>(res.kernel_thunk_address_retail + delta);
-    int hooked_count = 0;
-    int resolved_count = 0;
-    
+bool resolve_kernel_imports(const ParseResult& res) {
+    if (res.kernel_imports.empty()) return true;
+    auto* table = reinterpret_cast<uint32_t*>(res.kernel_thunk_address);
+    constexpr size_t stride = 16;
+    if (res.kernel_imports.size() > SIZE_MAX / stride) return false;
+    const size_t size = stride * res.kernel_imports.size();
+    // The import table may contain more entries than fit on one page.
+    auto* code = static_cast<uint8_t*>(mmap(nullptr, size, PROT_READ | PROT_WRITE,
+                                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    if (code == MAP_FAILED) return false;
+    size_t resolved = 0;
     for (size_t i = 0; i < res.kernel_imports.size(); ++i) {
-        uint32_t ordinal = res.kernel_imports[i];
-        
-        // Eger ordinal moduler kernel implementasyonunda varsa dogrudan function pointer ver
-        void* handler = kernel::get_kernel_export(ordinal);
-        if (handler) {
-            thunk_table[i] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(handler));
-            std::cout << "[KERNEL HOOK MAP] Ordinal " << std::dec << ordinal << " -> NATIVE (__stdcall) baglandi.\n";
-            resolved_count++;
-        } else {
-            std::cout << "[KERNEL HOOK MAP] Ordinal " << std::dec << ordinal << " -> TRAMPOLINE (Desteklenmiyor) baglandi.\n";
-            // Desteklenmeyen (unresolved) ordinaller icin coken (veya en azindan loglayan) trampoline
-            uint8_t* tramp = trampolines + (i * 32);
-            
-            int p = 0;
-            // pushad (save all registers)
-            tramp[p++] = 0x60;
-            
-            // push ordinal (cdecl arg 1)
-            tramp[p++] = 0x68;
-            *reinterpret_cast<uint32_t*>(&tramp[p]) = ordinal;
-            p += 4;
-            
-            // mov eax, &unresolved_stub
-            tramp[p++] = 0xB8;
-            *reinterpret_cast<uint32_t*>(&tramp[p]) = reinterpret_cast<uint32_t>(&unresolved_stub);
-            p += 4;
-            
-            // call eax
-            tramp[p++] = 0xFF;
-            tramp[p++] = 0xD0;
-            
-            // add esp, 4 (clean up our pushed ordinal)
-            tramp[p++] = 0x83;
-            tramp[p++] = 0xC4;
-            tramp[p++] = 0x04;
-            
-            // popad (restore all registers)
-            tramp[p++] = 0x61;
-            
-            // ret (Dikkat: Sadece debug amacli donus, orjinal cagri parametreliyse stack kirilir)
-            tramp[p++] = 0xC3;
-
-            thunk_table[i] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tramp));
+        const uint32_t ordinal = res.kernel_imports[i];
+        if (const auto handler = kernel::get_kernel_export(ordinal)) {
+            table[i] = reinterpret_cast<uintptr_t>(handler);
+            ++resolved;
+            continue;
         }
-        hooked_count++;
+        // push ordinal / mov eax, unresolved_stub / call eax / ud2
+        auto* stub = code + i * stride;
+        const uint32_t fn = reinterpret_cast<uintptr_t>(&unresolved_stub);
+        stub[0] = 0x68;
+        std::memcpy(stub + 1, &ordinal, sizeof(ordinal));
+        stub[5] = 0xB8;
+        std::memcpy(stub + 6, &fn, sizeof(fn));
+        stub[10] = 0xFF;
+        stub[11] = 0xD0;
+        stub[12] = 0x0F;
+        stub[13] = 0x0B;
+        table[i] = reinterpret_cast<uintptr_t>(stub);
     }
-    
-    std::cout << "[KERNEL] " << std::dec << hooked_count << " adet kernel fonksiyonu kancalandi. (" 
-              << resolved_count << " tanesi native hook).\n";
+    if (resolved == res.kernel_imports.size()) {
+        munmap(code, size);
+    } else if (mprotect(code, size, PROT_READ | PROT_EXEC)) {
+        munmap(code, size);
+        return false;
+    }
+    std::printf("[KERNEL] %zu of %zu kernel imports resolved.\n", resolved, res.kernel_imports.size());
+    return true;
 }
 
 } // namespace xbe

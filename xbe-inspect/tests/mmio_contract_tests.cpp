@@ -54,5 +54,27 @@ int main() {
     auto* apu_register = reinterpret_cast<volatile uint32_t*>(apu_base + 0x1100);
     *apu_register = 0x10203040;
     if (*apu_register != 0x10203040) return 1;
+    auto* gpu = mmap(reinterpret_cast<void*>(0xFD000000), 0x601000, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (gpu != reinterpret_cast<void*>(0xFD000000)) return 4;
+    auto* master = reinterpret_cast<volatile uint32_t*>(0xFD000100);
+    auto* crtc = reinterpret_cast<volatile uint32_t*>(0xFD600100);
+    auto* pfifo = reinterpret_cast<volatile uint32_t*>(0xFD002100);
+    auto* pgraph = reinterpret_cast<volatile uint32_t*>(0xFD400100);
+    *pfifo = 0xA5;
+    *pgraph = 0x55;
+    *master = 0x10;
+    if (!xbe::kernel::mmio_initialize_nv2a()) return 5;
+    *pfifo = 0x21;
+    *pgraph = 0x11;
+    if (*pfifo != 0x84 || *pgraph != 0x44 || xbe::kernel::mmio_raise_vblank()) return 6;
+    master[16] = 1;
+    if (xbe::kernel::mmio_raise_vblank()) return 7;
+    crtc[16] = 1;
+    if (!xbe::kernel::mmio_raise_vblank() || *master != 0x01000010 || *crtc != 1) return 8;
+    *crtc = 0;
+    if (*master != 0x01000010 || *crtc != 1) return 9;
+    *crtc = 1;
+    if (*master != 0x10 || *crtc != 0) return 10;
     return 0;
 }

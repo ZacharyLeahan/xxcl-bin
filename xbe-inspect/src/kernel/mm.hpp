@@ -1,20 +1,19 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include "guest_dma_memory.hpp"
 
 typedef int32_t NTSTATUS;
 
 namespace xbe {
 namespace kernel {
 
-extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(uint32_t NumberOfBytes);
 extern "C" void __attribute__((__stdcall__)) xbox_MmFreeContiguousMemory(void* BaseAddress);
 
 extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(size_t NumberOfBytes);
 
-    extern "C" extern "C" void* __attribute__((__stdcall__)) xbox_MmClaimGpuInstanceMemory(size_t NumberOfBytes, uint32_t* AllocationType);
-    extern "C" void mm_init_physical_memory_mirrors();
-    extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemoryEx(
+extern "C" void* __attribute__((__stdcall__)) xbox_MmClaimGpuInstanceMemory(size_t NumberOfBytes, uint32_t* AllocationType);
+extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemoryEx(
         size_t NumberOfBytes,
         uint32_t LowestAcceptableAddress,
         uint32_t HighestAcceptableAddress,
@@ -22,7 +21,7 @@ extern "C" void* __attribute__((__stdcall__)) xbox_MmAllocateContiguousMemory(si
         uint32_t ProtectionType
     );
 
-    extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtAllocateVirtualMemory(
+extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtAllocateVirtualMemory(
     void** BaseAddress,
     uint32_t ZeroBits,
     size_t* RegionSize,
@@ -42,14 +41,11 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_MmPersistContiguousMemory(
     uint8_t Persist
 );
 
-    extern "C" void __attribute__((__stdcall__)) xbox_MmLockUnlockBufferPages(void* BaseAddress, uint32_t NumberOfBytes, uint8_t UnlockPages);
+extern "C" void __attribute__((__stdcall__)) xbox_MmLockUnlockBufferPages(void* BaseAddress, uint32_t NumberOfBytes, uint8_t UnlockPages);
 
-    extern "C" uint32_t __attribute__((__stdcall__)) xbox_MmGetPhysicalAddress(void* BaseAddress);
+extern "C" uint32_t __attribute__((__stdcall__)) xbox_MmGetPhysicalAddress(void* BaseAddress);
 
-    extern "C" uint32_t __attribute__((__stdcall__)) xbox_MmQueryAllocationSize(void* BaseAddress);
+extern "C" uint32_t __attribute__((__stdcall__)) xbox_MmQueryAllocationSize(void* BaseAddress);
 
 } // namespace kernel
 } // namespace xbe
-
-
-

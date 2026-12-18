@@ -1,3 +1,6 @@
+#include "kernel/mmio.hpp"
+#include "kernel/dispatcher.hpp"
+#include "kernel/nt_time.hpp"
 #include "kernel/hal.hpp"
 #include "kernel/apu.hpp"
 #include "loader.hpp"
@@ -9,6 +12,7 @@
 #include <iomanip>
 #include <string>
 #include <thread>
+#include <algorithm>
 
 // ANSI Color Codes
 const std::string RESET = "\033[0m";
@@ -34,18 +38,18 @@ int main(int argc, char* argv[]) {
     setvbuf(stderr, NULL, _IONBF, 0);
     bool run_mode = false;
     std::string filepath;
-    std::string hdd_root;
+    std::string hdd_root, dvd_root;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--run") {
             run_mode = true;
-        } else if (arg == "--hdd-root") {
+        } else if (arg == "--hdd-root" || arg == "--dvd-root") {
             if (i + 1 >= argc) {
-                std::cerr << RED << "Hata: --hdd-root bir dizin yolu gerektirir.\n" << RESET;
+                std::cerr << RED << "Hata: " << arg << " bir dizin yolu gerektirir.\n" << RESET;
                 return 1;
             }
-            hdd_root = argv[++i];
+            (arg == "--hdd-root" ? hdd_root : dvd_root) = argv[++i];
         } else {
             filepath = arg;
         }
@@ -53,7 +57,7 @@ int main(int argc, char* argv[]) {
 
     if (filepath.empty()) {
         std::cerr << RED << "Hata: XBE dosyasi belirtilmedi.\n" << RESET
-                  << "Kullanim: " << argv[0] << " <dosya.xbe> [--run]\n";
+                  << "Kullanim: " << argv[0] << " <dosya.xbe> [--run] [--hdd-root path] [--dvd-root path]\n";
         return 1;
     }
     auto res = xbe::parse_file(filepath);
@@ -82,7 +86,7 @@ int main(int argc, char* argv[]) {
     // Kernel Bilgileri
     std::cout << YELLOW << "[Kernel Image Thunk]" << RESET << "\n";
     print_hex_row("Thunk Addr (Raw)", res.kernel_thunk_address_raw);
-    print_hex_row("Thunk Addr (Retail)", res.kernel_thunk_address_retail, GREEN);
+    print_hex_row("Thunk Addr (Selected)", res.kernel_thunk_address, GREEN);
     std::cout << "\n";
 
     if (!res.kernel_imports.empty()) {
@@ -123,16 +127,37 @@ int main(int argc, char* argv[]) {
 
     if (run_mode) {
         std::cout << YELLOW << "\n[Baslatiliyor...]" << RESET << "\n";
+        if (!dvd_root.empty()) xbe::kernel::vfs_set_dvd_root(dvd_root);
         if (!hdd_root.empty()) xbe::kernel::vfs_set_host_root(hdd_root);
-        xbe::kernel::mm_init_physical_memory_mirrors();
-        xbe::kernel::nv2a_init_mmio();
-        xbe::kernel::hal_init_usb_mmio();
-        xbe::kernel::nv2a_start_worker();
-        xbe::video::video_init_window(640, 480);
-        xbe::load_and_run(res, filepath);
-        while(true) {
-            xbe::video::video_poll_events();
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        if (!xbe::kernel::mm_init_physical_memory_mirrors()) {
+            std::cerr << "[MM] Could not reserve guest memory.\n";
+            return 1;
+        }
+        if (!xbe::kernel::nv2a_init_mmio()) return 1;
+        if (!xbe::kernel::hal_init_mmio()) return 1;
+        if (!xbe::video::video_init_window(640, 480) || !xbe::kernel::nv2a_start_worker()) return 1;
+        if (!xbe::load_and_run(res, filepath)) {
+            xbe::kernel::nv2a_stop_worker();
+            return 1;
+        }
+        using namespace std::chrono;
+        constexpr auto period = nanoseconds(1000000000 / 60);
+        auto next_frame = steady_clock::now();
+        while (true) {
+            const auto ticks = xbe::kernel::interrupt_ticks();
+            xbe::kernel::update_tick_count(ticks);
+            xbe::kernel::dispatch_due_timers(ticks);
+            const auto now = steady_clock::now();
+            const bool vblank = now >= next_frame;
+            if (vblank) {
+                xbe::kernel::nv2a_vblank();
+                if (xbe::kernel::mmio_raise_vblank()) xbe::kernel::dispatch_interrupt(0x33);
+                next_frame += period;
+                if (next_frame <= now) next_frame = now + period;
+            }
+            xbe::kernel::dispatch_pending_dpcs();
+            if (vblank) xbe::video::video_poll_events();
+            std::this_thread::sleep_until(std::min(next_frame, now + milliseconds(1)));
         }
     }
     return 0;

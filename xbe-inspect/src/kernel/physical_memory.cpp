@@ -1,4 +1,5 @@
 #include "physical_memory.hpp"
+#include "guest_dma_memory.hpp"
 
 #include <map>
 #include <mutex>
@@ -68,6 +69,20 @@ uint32_t host_to_physical_locked(uintptr_t host_address) {
 }
 
 } // namespace
+
+GuestDmaAccess::GuestDmaAccess() : lock_(regions_mutex) {}
+
+std::span<uint32_t> GuestDmaAccess::words(uint32_t address, size_t count) const {
+    if ((address & 3) || !count || address < guest_dma_memory_start ||
+        address > guest_dma_memory_limit ||
+        count > (guest_dma_memory_limit - address + 1) / 4) return {};
+    auto after = regions_by_host.upper_bound(address);
+    if (after == regions_by_host.begin()) return {};
+    const auto& region = std::prev(after)->second;
+    const size_t offset = address - region.host_start;
+    if (offset >= region.size || count > (region.size - offset) / 4) return {};
+    return {reinterpret_cast<uint32_t*>(address), count};
+}
 
 uint32_t physical_memory_register(void* host_address, size_t size, size_t alignment,
                                   uint32_t lowest_address, uint32_t highest_address) {

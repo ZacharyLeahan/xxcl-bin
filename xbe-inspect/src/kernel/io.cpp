@@ -1,4 +1,5 @@
 #include "io.hpp"
+#include "nt_time.hpp"
 #include "vfs.hpp"
 #include "device_io.hpp"
 #include "handles.hpp"
@@ -6,6 +7,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <dirent.h>
+#include <fnmatch.h>
+#include <mutex>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -101,12 +105,93 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtClose(void* Handle) {
            error == EBADF ? STATUS_INVALID_HANDLE : status_from_errno(error);
 }
 
+struct DirectoryCursor {
+    std::mutex mutex;
+    DIR* stream = nullptr;
+    std::string pattern;
+    ~DirectoryCursor() { if (stream) closedir(stream); }
+};
+
+static void* register_open_file(int fd, bool cdrom) {
+    struct stat st{};
+    if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+        return register_file_handle(fd, cdrom, std::make_shared<DirectoryCursor>());
+    }
+    return register_file_handle(fd, cdrom);
+}
+
+extern "C" NTSTATUS __attribute__((stdcall)) xbox_NtQueryDirectoryFile(
+    void* handle, void* event, void* apc, void*, IO_STATUS_BLOCK* iosb,
+    void* output, uint32_t length, uint32_t info_class, STRING* filter, uint8_t restart) {
+    xbe::record_kernel_call(207);
+    const auto complete = [&](NTSTATUS status, uint32_t size = 0) {
+        set_io_status(iosb, status, size);
+        if (event) xbox_NtSetEvent(event, nullptr);
+        return status;
+    };
+    struct DirectoryInfo {
+        uint32_t next, index;
+        int64_t created, accessed, written, changed, size, allocation;
+        uint32_t attributes, name_length;
+    };
+    static_assert(sizeof(DirectoryInfo) == 64);
+    if (info_class != 1) return complete(STATUS_INVALID_INFO_CLASS);
+    if (apc) return complete(STATUS_NOT_SUPPORTED);
+    if (!output || (filter && filter->Length && !filter->Buffer)) return complete(STATUS_INVALID_PARAMETER);
+    if (length < sizeof(DirectoryInfo)) return complete(STATUS_INFO_LENGTH_MISMATCH);
+    FileHandleRecord file{};
+    if (!lookup_file_handle(handle, file) || !file.cursor) return complete(STATUS_INVALID_HANDLE);
+    auto& cursor = *file.cursor;
+    std::lock_guard lock(cursor.mutex);
+    if (!cursor.stream) {
+        const int fd = openat(file.fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (fd < 0) return complete(status_from_errno(errno));
+        cursor.stream = fdopendir(fd);
+        if (!cursor.stream) {
+            const int error = errno;
+            close(fd);
+            return complete(status_from_errno(error));
+        }
+        cursor.pattern = filter && filter->Length ? std::string(filter->Buffer, filter->Length) : "*";
+        if (cursor.pattern == "*.*") cursor.pattern = "*";
+    }
+    if (restart) rewinddir(cursor.stream);
+    for (;;) {
+        const auto position = telldir(cursor.stream);
+        errno = 0;
+        const auto* item = readdir64(cursor.stream);
+        if (!item) return complete(errno ? status_from_errno(errno) :
+                                  static_cast<NTSTATUS>(0x80000006)); // STATUS_NO_MORE_FILES
+        const char* name = item->d_name;
+        if (!std::strcmp(name, ".") || !std::strcmp(name, "..") ||
+            fnmatch(cursor.pattern.c_str(), name, FNM_CASEFOLD)) continue;
+        struct stat64 st{};
+        if (fstatat64(dirfd(cursor.stream), name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+        if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) continue;
+        const uint32_t bytes = std::strlen(name);
+        if (length - sizeof(DirectoryInfo) < bytes) {
+            seekdir(cursor.stream, position);
+            return complete(static_cast<NTSTATUS>(0x80000005)); // STATUS_BUFFER_OVERFLOW
+        }
+        const auto ticks = [](int64_t seconds) { return seconds * ticks_per_second + unix_epoch_ticks; };
+        const bool directory = S_ISDIR(st.st_mode);
+        const int64_t size = directory ? 0 : st.st_size;
+        const int64_t unit = file.cdrom ? 2048 : 16384;
+        const DirectoryInfo info{0, 0, ticks(st.st_ctime), ticks(st.st_atime), ticks(st.st_mtime),
+                                 ticks(st.st_ctime), size, (size + unit - 1) / unit * unit,
+                                 directory ? 0x10u : 0x80u, bytes};
+        std::memcpy(output, &info, sizeof(info));
+        std::memcpy(static_cast<char*>(output) + sizeof(info), name, bytes);
+        return complete(STATUS_SUCCESS, sizeof(info) + bytes);
+    }
+}
+
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtOpenFile(
     void** FileHandle,
     uint32_t DesiredAccess,
     OBJECT_ATTRIBUTES* ObjectAttributes,
     void* IoStatusBlock,
-    uint32_t ShareAccess,
+    uint32_t,
     uint32_t OpenOptions
 ) {
     xbe::record_kernel_call(202);
@@ -125,7 +210,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtOpenFile(
     if ((OpenOptions & 0x00000001) != 0) flags |= O_DIRECTORY;
     const int fd = status == STATUS_SUCCESS ? open(linux_path.c_str(), flags | O_CLOEXEC) : -1;
     if (fd < 0 && status == STATUS_SUCCESS) status = status_from_errno(errno);
-    if (fd >= 0) *FileHandle = register_file_handle(fd, vfs_is_cdrom_path(xbox_path));
+    if (fd >= 0) *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path));
     if (IoStatusBlock) {
         auto* iosb = static_cast<IO_STATUS_BLOCK*>(IoStatusBlock);
         iosb->Status = static_cast<uint32_t>(status);
@@ -137,9 +222,9 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtOpenFile(
 
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtDeviceIoControlFile(
     void* FileHandle,
-    void* Event,
-    void* ApcRoutine,
-    void* ApcContext,
+    void*,
+    void*,
+    void*,
     void* IoStatusBlock,
     uint32_t IoControlCode,
     void* InputBuffer,
@@ -233,13 +318,11 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtCreateFile(
     uint32_t DesiredAccess,
     OBJECT_ATTRIBUTES* ObjectAttributes,
     IO_STATUS_BLOCK* IoStatusBlock,
-    int64_t* AllocationSize,
-    uint32_t FileAttributes,
-    uint32_t ShareAccess,
+    int64_t*,
+    uint32_t,
+    uint32_t,
     uint32_t CreateDisposition,
-    uint32_t CreateOptions,
-    void* EaBuffer,
-    uint32_t EaLength
+    uint32_t CreateOptions
 ) {
     xbe::record_kernel_call(190);
     if (!FileHandle) {
@@ -309,7 +392,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtCreateFile(
         return status;
     }
 
-    *FileHandle = register_file_handle(fd, vfs_is_cdrom_path(xbox_path));
+    *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path));
     uintptr_t information = existed ? 1 : 2;
     if (existed && CreateDisposition == 0) information = 0;
     else if (existed && (CreateDisposition == 4 || CreateDisposition == 5)) information = 3;
@@ -321,13 +404,12 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtCreateFile(
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtReadFile(
     void* FileHandle,
     void* Event,
-    void* ApcRoutine,
-    void* ApcContext,
+    void*,
+    void*,
     IO_STATUS_BLOCK* IoStatusBlock,
     void* Buffer,
     uint32_t Length,
-    int64_t* ByteOffset,
-    uint32_t* Key
+    int64_t* ByteOffset
 ) {
     xbe::record_kernel_call(219);
     printf("[KERNEL] NtReadFile -> Handle: %p, Length: %u\n", FileHandle, Length);
@@ -358,6 +440,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtReadFile(
     }
 
     set_io_status(IoStatusBlock, STATUS_SUCCESS, static_cast<uintptr_t>(bytes_read));
+    if (Event) xbox_NtSetEvent(Event, nullptr);
     return STATUS_SUCCESS;
 }
 
@@ -384,7 +467,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoCreateSymbolicLink(
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoDeleteSymbolicLink(
     xbe::kernel::STRING* SymbolicLinkName
 ) {
-    xbe::record_kernel_call(68);
+    xbe::record_kernel_call(69);
     if (!SymbolicLinkName || !SymbolicLinkName->Buffer) {
         return 0xC000000D;
     }
@@ -398,7 +481,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoDeleteSymbolicLink(
 }
 
 
-extern "C" int32_t __attribute__((__stdcall__)) xbox_KeSetEvent(void* Event, int32_t Increment, uint8_t Wait);
+
 
 
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryInformationFile(
@@ -483,13 +566,12 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtQueryInformationFile(
 extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtWriteFile(
     void* FileHandle,
     void* Event,
-    void* ApcRoutine,
-    void* ApcContext,
+    void*,
+    void*,
     IO_STATUS_BLOCK* IoStatusBlock,
     void* Buffer,
     uint32_t Length,
-    int64_t* ByteOffset,
-    uint32_t* Key
+    int64_t* ByteOffset
 ) {
     xbe::record_kernel_call(236);
     if (!FileHandle || !Buffer) {
@@ -529,7 +611,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtWriteFile(
     set_io_status(IoStatusBlock, STATUS_SUCCESS, static_cast<uintptr_t>(bytes_written));
 
     if (Event) {
-        xbox_KeSetEvent(Event, 0, 0);
+        xbox_NtSetEvent(Event, nullptr);
     }
 
     printf("[KERNEL] NtWriteFile -> Handle: %p (FD: %d), Boyut: %u, Yazilan: %zd bayt\n",
@@ -546,7 +628,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_IoCreateDevice(
     uint32_t DeviceExtensionSize,
     xbe::kernel::STRING* DeviceName,
     uint32_t DeviceType,
-    uint8_t Exclusive,
+    uint8_t,
     void** DeviceObject
 ) {
     xbe::record_kernel_call(65);

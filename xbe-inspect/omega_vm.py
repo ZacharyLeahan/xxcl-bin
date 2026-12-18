@@ -39,9 +39,13 @@ timeout -s KILL 90 "$@" >/tmp/log 2>&1 &
 pid=$!
 while kill -0 $pid 2>/dev/null; do
     sleep 1
-    if grep -q 'blocked GET=.*reason=unsupported' /tmp/log; then
-        echo 'Stopped at unsupported GPU packet'
+    if grep -Eq 'blocked GET=.*reason=(unsupported|unmapped|invalid)' /tmp/log; then
+        echo 'Stopped at blocked GPU packet'
         kill -9 $pid
+        break
+    fi
+    if grep -q 'Captured guest surface' /tmp/log; then
+        if kill -9 $pid; then echo XXCL_CAPTURE_STOP; fi
         break
     fi
     if [ $(stat -c %s /tmp/log) -gt 33554432 ]; then
@@ -54,6 +58,8 @@ wait $pid
 echo "GUEST_EXIT=$?"
 head -n 24 /tmp/log
 grep -F '[DRAW]' /tmp/log | head -n 90
+grep -E 'draws=|[.]ttf.*opened handle|[.]ttf.*failed' /tmp/log | tail -n 20
+find /hdd -iname 'kodi.log' -exec tail -n 14 {} \\;
 grep -E 'queued GET|Captured guest surface' /tmp/log | head -n 22
 grep -E 'blocked GET|DMA JUMP|GUEST_EXIT|HalReturnToFirmware|Unable to create GUI' /tmp/log | tail -n 20
 grep -Ei 'failed|error|unsupported|assert|fatal|crash|EIP=' /tmp/log | tail -n 40
@@ -135,6 +141,8 @@ def read_console(report, log, index, breakpoint_pc):
     guest = re.search(r'^GUEST_EXIT=(\d+)$', log, re.M)
     if guest:
         report['guest_exit'] = int(guest[1])
+        if not breakpoint_pc and report['guest_exit'] == 137 and 'XXCL_CAPTURE_STOP' in log.splitlines():
+            marker = 'XXCL_CAPTURE_STOP'
     report['diagnostics'] = list(dict.fromkeys(
         line for line in log.splitlines() if any(key in line for key in
         ('[NV2A] blocked', '[CRASH]', 'system halted', 'Trace limit exceeded'))))[:12]

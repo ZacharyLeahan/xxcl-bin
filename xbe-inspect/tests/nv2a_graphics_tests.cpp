@@ -136,6 +136,12 @@ void semaphore() {
     check(f.send(0x1D6C, {8, 43}).next_get == 0 && !f.ram[0x1028 / 4], "semaphore bounds");
     f.write(0x1D70, {44});
     check(f.ram[0x1024 / 4] == 44 && f.graphics.releases() == 2, "semaphore rollback");
+    f.ramin[0x1010 / 4] = 0x0202B03D;
+    f.write(0x1D70, {45});
+    check(f.ram[0x1024 / 4] == 45, "system RAM semaphore");
+    f.ramin[0x1018 / 4] = sizeof(f.ram);
+    check(f.send(0x1D70, {46}).next_get == 0, "outside system RAM");
+    f.ramin[0x1018 / 4] = 0x1003;
     f.ramin[0x1010 / 4] = 0x0200B002;
     check(f.send(0x1D70, {99}).next_get == 0, "read-only DMA target");
 }

@@ -92,8 +92,11 @@ std::span<uint32_t> Nv2aMemory::dma_range(uint32_t handle, uint32_t offset, size
     const uint32_t type = object.flags & 0xFFF;
     const uint64_t address = uint64_t{nv2a_dma_object_base_address(object)} + offset;
     if (object.status != Nv2aDmaObjectStatus::ok || (type != (write ? 3u : 2u) && type != 0x3D) ||
-        (object.flags & 0x30000) || address > UINT32_MAX || offset > object.limit ||
+        (object.flags & 0x10000) || address > UINT32_MAX || offset > object.limit ||
         words > (uint64_t{object.limit} + 1 - offset) / 4) return {};
+    // XODK uses target 2 (system RAM) for back-end fences. Restrict these
+    // to the UMA mirror, never fall through to host allocation aliases.
+    if ((object.flags & 0x20000) && address / 4 + words > mirror.size()) return {};
     return map(static_cast<uint32_t>(address), words);
 }
 

@@ -26,6 +26,9 @@ int main() {
     try {
         vfs_set_host_root(root.string());
         vfs_init();
+        fs::create_directories(root / "E" / "Fonts" / "Mixed.TTF");
+        expect_equal(vfs_translate_path("e:/fonts/mixed.ttf"),
+                     (root / "E" / "Fonts" / "Mixed.TTF").string(), "case insensitive path");
 
         if (!fs::is_directory(root / "D") || !fs::is_directory(root / "E") || !fs::is_directory(root / "C")) {
             throw std::runtime_error("VFS initialization did not create all drive roots");

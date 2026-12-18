@@ -237,6 +237,19 @@ void inline_draw() {
     f.write(0x17FC, {0});
     check(f.graphics.draws() == 1 && f.ram[1024] == tint && f.ram[1025] == 0xFF001122,
           "split inline quad, diffuse modulation or alpha test");
+    f.write(0x1760, {0x3042, 2, 2, 0x3042, 2, 2, 2, 2, 2, 0x3042});
+    f.write(0x30C, {0});
+    f.write(0x17FC, {8});
+    f.write(0x40001818, {
+        zero, zero, zero, one, one, half, zero, one, zero, zero, zero, one,
+        two, zero, zero, one, one, half, zero, one, half, zero, zero, one,
+        two, two, zero, one, one, half, zero, one, half, half, zero, one,
+        zero, two, zero, one, one, half, zero, one, zero, half, zero, one});
+    f.write(0x17FC, {0});
+    check(f.ram[1024] == 0xFFFF8000, "float color and texture coordinates");
+    f.ram[1024] = tint;
+    f.write(0x30C, {1});
+    f.write(0x1760, {0x42, 2, 2, 0x40, 2, 2, 2, 2, 2, 0x22});
     check(f.ram[2048] == 0x800000AA && f.ram[2049] == 0xFFFFFFAA, "depth and stencil after alpha");
     f.write(0x1B00, {0x3000, 0x00011229, 0x10303, 0x40000000, 0x00100000});
     f.write(0x1B1C, {0x00030002});
@@ -251,7 +264,7 @@ void inline_draw() {
     f.write(0x17FC, {8});
     f.write(0x40001818, {zero, zero, half, one, tint, zero, zero});
     check(f.send(0x17FC, {0}).next_get == 0 && f.ram[1024] == unchanged &&
-          f.graphics.draws() == 2, "incomplete geometry must not complete or draw");
+          f.graphics.draws() == 3, "incomplete geometry must not complete or draw");
 }
 
 } // namespace

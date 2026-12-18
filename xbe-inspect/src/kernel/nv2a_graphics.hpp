@@ -73,6 +73,7 @@ private:
     std::array<Nv2aVertex, 4> vertices_{};
     unsigned vertex_count_ = 0;
     uint32_t primitive_ = 0;
+    bool traced_failure_ = false;
     std::vector<uint32_t> inline_words_;
     uint64_t draws_ = 0;
     uint64_t flips_ = 0;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -165,7 +166,18 @@ Nv2aResult Nv2aGraphics::execute(const Nv2aMemory& memory, const Nv2aMethodPacke
                 ? Nv2aResult::incomplete : Nv2aResult::executed;
         }
         if (packet.method == 0x17FC && packet.method_count == 1) { // SET_BEGIN_END
-            if (std::getenv("XXCL_TRACE_DRAW") && !draws_) {
+            if ((value == 6 || value == 8 || value == 9) && !primitive_) {
+                vertex_count_ = 0;
+                inline_words_.clear();
+                primitive_ = value;
+                return Nv2aResult::executed;
+            }
+            if (value != 0 || !primitive_ || (primitive_ == 9 && vertex_count_ != 4)) return Nv2aResult::unsupported;
+            const auto result = draw(memory);
+            if (result == Nv2aResult::executed) primitive_ = 0;
+            else if (!traced_failure_ && std::getenv("XXCL_TRACE_DRAW")) {
+                traced_failure_ = true;
+                std::printf("[DRAW] first failure after %llu draws\n", static_cast<unsigned long long>(draws_));
                 std::printf("[DRAW] begin/end=%u primitive=%u words=%zu\n", value, primitive_, inline_words_.size());
                 if (!value) {
                     for (unsigned method : {0x200,0x204,0x208,0x20c,0x210,0x304,0x30c,0x32c,0x344,0x348,
@@ -178,15 +190,6 @@ Nv2aResult Nv2aGraphics::execute(const Nv2aMemory& memory, const Nv2aMethodPacke
                         std::printf("[DRAW] v%zu=%08X %g\n", i, inline_words_[i], std::bit_cast<float>(inline_words_[i]));
                 }
             }
-            if ((value == 6 || value == 8 || value == 9) && !primitive_) {
-                vertex_count_ = 0;
-                inline_words_.clear();
-                primitive_ = value;
-                return Nv2aResult::executed;
-            }
-            if (value != 0 || !primitive_ || (primitive_ == 9 && vertex_count_ != 4)) return Nv2aResult::unsupported;
-            const auto result = draw(memory);
-            if (result == Nv2aResult::executed) primitive_ = 0;
             return result;
         }
         if (packet.method == 0x1818 && !packet.incrementing && (primitive_ == 6 || primitive_ == 8)) {
@@ -378,9 +381,10 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
     const uint32_t handle = reg(context == 1 ? 0x184 : 0x188);
     if (primitive_ == 6 || primitive_ == 8) {
         const Nv2aInlineLayout layout{primitive_ == 6, (reg(0x1770) & 0xFF) == 0x40};
+        const bool rgba = (reg(0x176C) & 0xff) == 0x42 && (reg(0x1784) & 0xff) == 0x42;
         for (unsigned attribute = 0; attribute < 16; ++attribute) {
             const auto field = reg(0x1760 + 4 * attribute) & 0xFF;
-            const uint32_t expected = attribute == 0 ? 0x42 : attribute == 3 ? 0x40 :
+            const uint32_t expected = attribute == 0 || (rgba && (attribute == 3 || attribute == 9)) ? 0x42 : attribute == 3 ? 0x40 :
                                       attribute == 4 && layout.specular ? 0x40 : attribute == 9 ? 0x22 : 0;
             if (expected ? field != expected : (field & 0xF0) != 0) return Nv2aResult::unsupported;
         }
@@ -407,7 +411,24 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
         }
         const Nv2aRasterState state{target, depth, mask, reg(0x300) ? reg(0x33C) : 0x207,
                                     reg(0x340) & 255, reg(0x354), reg(0x35C) != 0, blend};
-        if (!nv2a_draw_quads(state, inline_words_, layout, source)) return Nv2aResult::unsupported;
+        std::vector<uint32_t> packed;
+        if (rgba) {
+            // XODK immediate mode emits XYZW, RGBA and STRQ as floats.
+            if (layout.specular || inline_words_.size() % 12) return Nv2aResult::unsupported;
+            packed.reserve(inline_words_.size() / 12 * 7);
+            for (size_t i = 0; i < inline_words_.size(); i += 12) {
+                const auto* v = inline_words_.data() + i;
+                if (std::bit_cast<float>(v[11]) != 1.0f) return Nv2aResult::unsupported;
+                uint32_t diffuse = 0;
+                for (unsigned channel : {7u, 4u, 5u, 6u}) {
+                    const float f = std::bit_cast<float>(v[channel]);
+                    if (!std::isfinite(f)) return Nv2aResult::invalid;
+                    diffuse = (diffuse << 8) | static_cast<uint32_t>(std::clamp(f, 0.f, 1.f)*255.f + .5f);
+                }
+                packed.insert(packed.end(), {v[0], v[1], v[2], v[3], diffuse, v[8], v[9]});
+            }
+        }
+        if (!nv2a_draw_quads(state, rgba ? packed : inline_words_, layout, source)) return Nv2aResult::unsupported;
     } else {
         if (reg(0x304) || reg(0x30C) || (color != 0x12 && color != 0x1E)) return Nv2aResult::unsupported;
         const auto source = image(handle, reg(0x1B00), reg(0x1B10) >> 16,

@@ -127,7 +127,27 @@ static std::string drive_path(char drive, const std::string& relative) {
     if (!is_safe_relative_path(relative)) return {};
     const fs::path root = drive == 'D' && !g_dvd_root.empty()
         ? g_dvd_root : g_host_root / std::string(1, drive);
-    return (root / fs::path(relative)).lexically_normal().string();
+    // FATX names are case insensitive. Walk existing components and keep
+    // new filenames in their requested spelling. Never guess between aliases.
+    auto current = root;
+    for (const auto& part : fs::path(relative)) {
+        if (part == ".") continue;
+        std::error_code ec;
+        auto next = current / part;
+        if (!fs::exists(next, ec) && !ec) {
+            const auto key = link_key(part.string());
+            bool matched = false;
+            for (fs::directory_iterator it(current, ec), end; !ec && it != end; it.increment(ec)) {
+                if (link_key(it->path().filename().string()) != key) continue;
+                if (matched) return {};
+                next = it->path();
+                matched = true;
+            }
+        }
+        if (fs::is_symlink(next, ec)) return {};
+        current = next;
+    }
+    return current.lexically_normal().string();
 }
 
 void vfs_set_host_root(const std::string& root) {

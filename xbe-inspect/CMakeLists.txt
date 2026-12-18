@@ -80,6 +80,6 @@ if(BUILD_TESTING)
         add_test(NAME loader_contract
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/loader_contract.py
                     $<TARGET_FILE:xbe-inspect>)
-        set_tests_properties(first_frame loader_contract PROPERTIES TIMEOUT 12)
+        set_tests_properties(first_frame loader_contract PROPERTIES TIMEOUT 25)
     endif()
 endif()

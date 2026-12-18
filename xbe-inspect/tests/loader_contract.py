@@ -1,4 +1,7 @@
 """Exercise the XBE parser and the native import table with an original guest."""
+import hashlib
+import json
+import zipfile
 import os
 from pathlib import Path
 import struct
@@ -84,6 +87,22 @@ def omega_guest(root):
         raise RuntimeError(check.stdout)
     result = subprocess.run(cmd + ["--run", "--hdd-root", str(root / "guest")],
                             capture_output=True, timeout=5, env=dict(os.environ, SDL_VIDEODRIVER="dummy"))
+    # Exercise the private ZIP staging path with the generated image too.
+    archive = root / "synthetic.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("KodiOmega/default.xbe", data)
+        z.writestr("KodiOmega/portable_data/README.txt", "test")
+    probe = Path(__file__).resolve().parents[1] / "omega_probe.py"
+    destination = root / "staged"
+    args = [sys.executable, str(probe), str(archive), hashlib.sha256(archive.read_bytes()).hexdigest(),
+            str(destination), "--binary", sys.argv[1], "--run", "--seconds", "3"]
+    trial = subprocess.run(args, capture_output=True, timeout=5)
+    # This fixture exits via HalInitiateShutdown without a frame, which must fail the frame check.
+    report = json.loads((destination / "report.json").read_text())
+    if (trial.returncode != 1 or report.get("frame_captured") is not False
+            or report.get("exit_code") != 0 or report["imports"] != 105
+            or marker not in (destination / "private.log").read_bytes()):
+        raise RuntimeError((report, trial.stderr))
     if result.returncode or marker not in result.stderr:
         raise RuntimeError((result.returncode, result.stderr))
 

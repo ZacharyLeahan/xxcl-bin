@@ -7,9 +7,23 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from symbolize import resolve, symbols
+from omega_vm import read_console
 
 
 class SymbolTest(unittest.TestCase):
+    def test_vm_evidence(self):
+        log = 'XXCL_START\nOMEGA_BREAK=0x11007\nXXCL_DONE\n'
+        report = {}
+        index = (0x11200, [0x11000], {0x11000: ('_start', 'main.obj')})
+        self.assertTrue(read_console(report, log, index, 0x11007))
+        self.assertEqual(report['symbols']['0x11007'], '_start+0x7 (main.obj)')
+        self.assertFalse(read_console({}, log, index, 0x11008))
+        self.assertFalse(read_console({}, '', None, None))
+        failed = 'XXCL_START\nGUEST_EXIT=0\nUnable to create GUI\nXXCL_DONE\n'
+        self.assertFalse(read_console({}, failed, None, None))
+        self.assertFalse(read_console(report, failed.replace('0', '137'), None, None))
+        self.assertEqual(report['guest_exit'], 137)
+
     def test_exact_code(self):
         pe = bytearray(1024)
         pe[:2] = b'MZ'

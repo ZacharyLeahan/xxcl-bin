@@ -2,6 +2,26 @@
 
 This branch targets original Xbox homebrew. Use a disposable Linux x86-64 environment with i386 support. Only execute trusted guest code. XXCL runs it with the user's permissions. Neither the virtual HDD nor the headless runner provides isolation. Keep logs, games, profile data, symbols and dumps private.
 
+## Windows and disposable Linux VM
+
+Use Python 3.10+, QEMU x86-64 and the linux-test-runtime artifact from a trusted push to codex/kodi-xodk. Download the matching artifact into an empty folder. After expiry, rerun the workflow for that commit. The SHA256SUMS file checks integrity only. QEMU supplies an offline Linux machine with no persistent disk. Inside it, XXCL loads the unmodified 32-bit XBE into its own process and supplies kernel exports. Software CPU translation on Windows makes timings unsuitable for benchmarking.
+
+From the checkout root in PowerShell, supply your own private paths, independently recorded ZIP digest and a new output folder for each invocation.
+
+```powershell
+gh run download $RunId -R ZacharyLeahan/xxcl-bin -n linux-test-runtime -D $Runtime
+$opts = @('--runtime', $Runtime, '--qemu', $QemuExe, '--pe', $PE, '--map', $MapFile)
+python -B xbe-inspect/omega_vm.py $Zip $Sha256 ./window-test @opts --break-at _SDL_CreateWindow
+python -B xbe-inspect/omega_vm.py $Zip $Sha256 ./main-test @opts --break-at _main --interactive
+python -B xbe-inspect/omega_vm.py $Zip $Sha256 ./startup-test @opts
+```
+
+Use the PE before conversion and the LLD map from that same link. Without symbols omit both options and use `--break-at entry` or a hexadecimal address such as `--break-at 0x123456`. The runner stops in the loader after mapping the XBE, then installs the temporary guest breakpoint. Batch success at a breakpoint only confirms that instruction was reached. Inspect console.log for registers and instructions and report.json for symbol offsets. The output folder contains a full private copy of the staged title. Only the temporary VM sees guest writes.
+
+In interactive mode try `omega-pc`, `p/x $pc`, `omega-threads`, `x/12wx $esp`, `continue` and `quit`. Ctrl+J sends a line feed if Enter is ignored. The interactive terminal is unrecorded and its exit status describes QEMU. Native source files are absent from the image. GDB may report missing source files or incomplete thread support. XXCL handles deliberate SIGSEGV faults. GDB can intercept graphics MMIO single-step SIGTRAP events later in startup. Use the plain startup probe for that path.
+
+Without a breakpoint the runner limits execution to 90 guest seconds and collects selected diagnostics. A timeout, blocked GPU command, crash, or firmware exit warrants investigation. Even a clean exit cannot establish that Kodi rendered Home. The CLI and STI handlers skip privileged operations without implementing interrupt exclusion. Omega HDD mode uses a KSEG0 mirror for contiguous memory so FIFO jumps agree with the physical allocation. Final combiner constants are stored as register state. Complete rendering remains unverified.
+
 ## Build
 
 In addition to the dependencies in the repository README install the **32-bit** OpenSSL development library (on Ubuntu, libssl-dev:i386). Use the CI workflow as a reference for the SDL2 headers. For the optional image comparison install Pillow.

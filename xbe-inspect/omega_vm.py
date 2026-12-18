@@ -111,6 +111,23 @@ def runtime(rt):
     return data, expected
 
 
+def read_console(report, log, index, breakpoint_pc):
+    report['executed'] = 'XXCL_START' in log
+    hits = set(re.findall(r'(?:EIP|OMEGA_BREAK)=(0x[\da-fA-F]+)', log))
+    if index:
+        report['symbols'] = {h: resolve(index, int(h, 16)) for h in hits}
+    marker = f'OMEGA_BREAK={breakpoint_pc:#x}' if breakpoint_pc else 'GUEST_EXIT=0'
+    guest = re.search(r'^GUEST_EXIT=(\d+)$', log, re.M)
+    if guest:
+        report['guest_exit'] = int(guest[1])
+    report['diagnostics'] = list(dict.fromkeys(
+        line for line in log.splitlines() if any(key in line for key in
+        ('[NV2A] blocked', '[CRASH]', 'system halted', 'Trace limit exceeded'))))[:12]
+    report['failures'] = [s for s in ('[CRASH]', 'Unable to create GUI', 'HalReturnToFirmware(Routine:',
+                          'FATAL:', '[NV2A] blocked', 'system halted', 'Trace limit exceeded') if s in log]
+    return report['executed'] and marker in log.splitlines() and 'XXCL_DONE' in log and not report['failures']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('zip', type=Path)
@@ -166,15 +183,10 @@ def main():
         initrd.unlink(missing_ok=True)
     ok = report.get('qemu_exit') == 0
     if not args.interactive:
-        log = (out/'console.log').read_text(errors='replace')
-        report['executed'] = 'XXCL_START' in log
-        hits = set(re.findall(r'(?:EIP|OMEGA_BREAK)=(0x[\da-fA-F]+)', log))
-        if index:
-            report['symbols'] = {h: resolve(index, int(h, 16)) for h in hits}
-        marker = f'OMEGA_BREAK={pc:#x}' if args.break_at else 'GUEST_EXIT=0'
-        report['failures'] = [s for s in ('[CRASH]', 'Unable to create GUI', 'HalReturnToFirmware(Routine:',
-                              'FATAL:', '[NV2A] blocked') if s in log]
-        ok = ok and marker in log.splitlines() and 'XXCL_DONE' in log and not report['failures']
+        console = out/'console.log'
+        log = console.read_text(errors='replace') if console.exists() else ''
+        passed = read_console(report, log, index, pc if args.break_at else None)
+        ok = ok and passed
     else:
         report['executed'] = None  # interactive terminal is not recorded
     report['success'] = ok

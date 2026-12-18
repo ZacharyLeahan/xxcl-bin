@@ -72,6 +72,7 @@ static void sigsegv_handler(int, siginfo_t* info, void* raw) {
     // Only async-signal-safe output. No dereference of guest stack or code.
     print_str("[CRASH] SIGSEGV address=");
     print_hex(address);
+    print_str("last recorded ordinal="); print_hex(last_kernel_call());
     print_str("EIP="); print_hex(regs[REG_EIP]);
     print_str("ESP="); print_hex(regs[REG_ESP]);
     print_str("EAX="); print_hex(regs[REG_EAX]);

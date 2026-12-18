@@ -73,6 +73,8 @@ int main() {
     CHECK(!close_kernel_handle(h));
     set_guest_image_name("/private/test.xbe");
     CHECK(std::string(xbox_XeImageFileName.Buffer) == "\\Device\\CdRom0\\test.xbe");
+    set_guest_image_name("default.xbe", true);
+    CHECK(std::string(xbox_XeImageFileName.Buffer) == "\\Device\\Harddisk0\\Partition1\\Apps\\KodiOmega\\default.xbe");
     char name[] = "\\??\\E:";
     STRING link{6, 7, name};
     OBJECT_ATTRIBUTES attrs{nullptr, &link, 0};

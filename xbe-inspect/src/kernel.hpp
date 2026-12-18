@@ -8,6 +8,7 @@ namespace xbe {
     
     // Debugging & Telemetry
     void start_execution_timer();
+    uint32_t last_kernel_call();
     void record_kernel_call(uint32_t ordinal);
     void print_execution_stats();
 }

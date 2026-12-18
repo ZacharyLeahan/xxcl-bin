@@ -40,11 +40,13 @@ int main(int argc, char* argv[]) {
     setvbuf(stderr, NULL, _IONBF, 0);
     bool run_mode = false, check_imports = false;
     std::string filepath;
+    bool omega_hdd = false;
     std::string hdd_root, dvd_root;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--check-imports") check_imports = true;
+        if (arg == "--omega-hdd") omega_hdd = true;
+        else if (arg == "--check-imports") check_imports = true;
         else if (arg == "--run") {
             run_mode = true;
         } else if (arg == "--hdd-root" || arg == "--dvd-root") {
@@ -63,7 +65,13 @@ int main(int argc, char* argv[]) {
                   << "Kullanim: " << argv[0] << " <dosya.xbe> [--run] [--hdd-root path] [--dvd-root path]\n";
         return 1;
     }
-    xbe::kernel::set_guest_image_name(filepath);
+    if (omega_hdd) {
+        if (hdd_root.empty() || filepath != hdd_root + "/E/Apps/KodiOmega/default.xbe") {
+            std::cerr << "--omega-hdd requires a staged E/Apps/KodiOmega/default.xbe under --hdd-root\n";
+            return 1;
+        }
+        xbe::kernel::set_guest_image_name(filepath, true);
+    } else xbe::kernel::set_guest_image_name(filepath);
     auto res = xbe::parse_file(filepath);
 
     if (!res.valid) {

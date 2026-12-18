@@ -41,7 +41,7 @@ extern "C" int32_t STD xbox_NtQueryVirtualMemory(void* address, MemoryInfo* info
 extern STRING xbox_XeImageFileName;
 extern uint16_t xbox_XboxKrnlVersion[4];
 extern uint8_t xbox_XboxHardwareInfo[8];
-void set_guest_image_name(const std::string&);
+void set_guest_image_name(const std::string&, bool hdd = false);
 extern "C" int32_t STD xbox_NtOpenSymbolicLinkObject(void**, OBJECT_ATTRIBUTES*);
 extern "C" int32_t STD xbox_NtQuerySymbolicLinkObject(void*, STRING*, uint32_t*);
 extern "C" int32_t STD xbox_NtQueryFullAttributesFile(OBJECT_ATTRIBUTES*, void*);

@@ -21,7 +21,17 @@ void start_execution_timer() {
     g_last_ordinal = 0;
 }
 
+uint32_t last_kernel_call() {
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
+    return g_last_ordinal.load(std::memory_order_relaxed);
+}
+
 void record_kernel_call(uint32_t ordinal) {
+    static const bool trace = std::getenv("XXCL_TRACE_KERNEL") != nullptr;
+    if (trace) {
+        auto* name = kernel::get_kernel_export_name(ordinal);
+        std::fprintf(stderr, "[XXCL] ordinal=%u %s\n", ordinal, name ? name : "Unknown");
+    }
     g_kernel_call_count.fetch_add(1, std::memory_order_relaxed);
     g_last_ordinal.store(ordinal, std::memory_order_relaxed);
 }

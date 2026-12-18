@@ -29,3 +29,32 @@ jobs:
         env:
           SDL_VIDEODRIVER: dummy
         run: ctest --test-dir xbe-inspect/build --output-on-failure
+
+      - name: Assemble disposable i386 test runtime
+        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/kodi-xodk'
+        run: |
+          set -euo pipefail
+          mkdir -p image/root/{bin,dev,proc,sys,tmp,run,lib,usr/lib} image/out
+          cp xbe-inspect/build/xbe-inspect image/root/bin/xxcl
+          strip --strip-debug image/root/bin/xxcl
+          ldd image/root/bin/xxcl
+          ldd image/root/bin/xxcl | awk '/=> \// {print $3} /^\s*\// {print $1}' | while read -r lib; do
+            cp -L --parents "$lib" image/root
+          done
+          cp -L /lib/ld-linux.so.2 image/root/lib/
+          cd image
+          kernel=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9].*-generic$/ {print $2; exit}')
+          test -n "$kernel"
+          apt-get download "$kernel" busybox-static
+          for pkg in *.deb; do dpkg-deb -x "$pkg" unpack; done
+          cp unpack/boot/vmlinuz-* out/vmlinuz
+          cp "$(find unpack -name busybox -type f | head -1)" root/bin/busybox
+          (cd root && find . -print0 | cpio --null -o -H newc --owner=0:0 | gzip -1 > ../out/root.cpio.gz)
+          cd out && sha256sum vmlinuz root.cpio.gz > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/kodi-xodk'
+        with:
+          name: linux-test-runtime
+          path: image/out/
+          retention-days: 1

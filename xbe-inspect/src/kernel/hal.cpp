@@ -170,9 +170,14 @@ extern "C" uint32_t __attribute__((__stdcall__)) xbox_AvSendTVEncoderOption(
     void*,
     uint32_t OptionSize,
     uint32_t OptionType,
-    void*
+    void* result
 ) {
     xbe::record_kernel_call(2);
+    if (OptionSize == 6 && result) {
+        // AV_OPTION_GET_SETTINGS: NTSC-M, standard composite pack.
+        const uint32_t settings = 0x101;
+        std::memcpy(result, &settings, sizeof(settings));
+    }
     printf("[KERNEL] AvSendTVEncoderOption cagrildi -> Type: %u, Size: %u\n", OptionType, OptionSize);
     return 0; // STATUS_SUCCESS
 }

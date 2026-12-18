@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace xbe::kernel {
 
@@ -14,9 +15,12 @@ struct FileHandleRecord {
     int fd;
     bool cdrom;
     std::shared_ptr<DirectoryCursor> cursor{};
+    std::string delete_path{};
+    bool remove_on_close = false;
 };
 
-void* register_file_handle(int fd, bool cdrom, std::shared_ptr<DirectoryCursor> cursor = {});
+bool set_file_disposition(void*, bool);
+void* register_file_handle(int fd, bool cdrom, std::shared_ptr<DirectoryCursor> cursor = {}, std::string delete_path = {});
 struct ThreadObject {
     alignas(16) std::array<uint8_t, 0x2000> guest{};
     std::atomic<int32_t> base_increment{0};

@@ -44,8 +44,8 @@ void* allocate_handle(const HandleRecord& record) {
 
 } // namespace
 
-void* register_file_handle(int fd, bool cdrom, std::shared_ptr<DirectoryCursor> cursor) {
-    return allocate_handle({nullptr, {fd, cdrom, std::move(cursor)}, {}});
+void* register_file_handle(int fd, bool cdrom, std::shared_ptr<DirectoryCursor> cursor, std::string delete_path) {
+    return allocate_handle({nullptr, {fd, cdrom, std::move(cursor), std::move(delete_path)}, {}});
 }
 
 void* register_thread_handle(pthread_t thread, std::shared_ptr<ThreadObject> object) {
@@ -238,6 +238,15 @@ bool lookup_file_handle(void* handle, FileHandleRecord& record) {
     return true;
 }
 
+bool set_file_disposition(void* handle, bool remove) {
+    std::lock_guard lock(g_handles_mutex);
+    auto it = g_handles.find(handle);
+    if (it == g_handles.end() || it->second.file.cdrom || it->second.file.delete_path.empty())
+        return false;
+    it->second.file.remove_on_close = remove;
+    return true;
+}
+
 int close_kernel_handle(void* handle) {
     HandleRecord record{};
     {
@@ -248,7 +257,10 @@ int close_kernel_handle(void* handle) {
         g_handles.erase(it);
     }
     if (record.thread || record.event || record.link) return 0;
-    return close(record.file.fd) == 0 ? 0 : errno;
+    const auto& file = record.file;
+    const int error = file.remove_on_close ? vfs_remove_open_file(file.delete_path, file.fd) : 0;
+    const int result = close(file.fd);
+    return error ? error : result == 0 ? 0 : errno;
 }
 
 

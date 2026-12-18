@@ -1,4 +1,8 @@
 #include "vfs.hpp"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -78,6 +82,34 @@ bool vfs_read_link(const std::string& name, std::string& target) {
     else return false;
     std::replace(target.begin(), target.end(), '/', '\\');
     return true;
+}
+
+// Only unlink the same regular file under a writable virtual drive.
+int vfs_remove_open_file(const std::string& host_path, int fd) {
+    const auto relative = fs::path(host_path).lexically_relative(g_host_root);
+    if (relative.empty() || (*relative.begin() != "E" && *relative.begin() != "C"))
+        return EACCES;
+    constexpr int flags = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY;
+    int parent = open(g_host_root.c_str(), flags);
+    if (parent < 0) return errno;
+    for (const auto& component : relative.parent_path()) {
+        if (component == "..") { close(parent); return EACCES; }
+        int next = openat(parent, component.c_str(), flags);
+        int err = errno;
+        close(parent);
+        if (next < 0) return err;
+        parent = next;
+    }
+    const auto name = relative.filename();
+    struct stat actual{}, target{};
+    int error = 0;
+    if (fstat(fd, &actual) || fstatat(parent, name.c_str(), &target, AT_SYMLINK_NOFOLLOW))
+        error = errno;
+    else if (!S_ISREG(target.st_mode) || actual.st_dev != target.st_dev || actual.st_ino != target.st_ino)
+        error = EACCES;
+    else if (unlinkat(parent, name.c_str(), 0)) error = errno;
+    close(parent);
+    return error;
 }
 
 void vfs_init() {

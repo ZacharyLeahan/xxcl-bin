@@ -113,12 +113,12 @@ struct DirectoryCursor {
     ~DirectoryCursor() { if (stream) closedir(stream); }
 };
 
-static void* register_open_file(int fd, bool cdrom) {
+static void* register_open_file(int fd, bool cdrom, const std::string& path, uint32_t access) {
     struct stat st{};
     if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
         return register_file_handle(fd, cdrom, std::make_shared<DirectoryCursor>());
     }
-    return register_file_handle(fd, cdrom);
+    return register_file_handle(fd, cdrom, {}, (access & 0x10000) && !cdrom ? path : "");
 }
 
 extern "C" NTSTATUS __attribute__((stdcall)) xbox_NtQueryDirectoryFile(
@@ -211,7 +211,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtOpenFile(
     if ((OpenOptions & 0x00000001) != 0) flags |= O_DIRECTORY;
     const int fd = status == STATUS_SUCCESS ? open(linux_path.c_str(), flags | O_CLOEXEC) : -1;
     if (fd < 0 && status == STATUS_SUCCESS) status = status_from_errno(errno);
-    if (fd >= 0) *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path));
+    if (fd >= 0) *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path), linux_path, DesiredAccess);
     if (IoStatusBlock) {
         auto* iosb = static_cast<IO_STATUS_BLOCK*>(IoStatusBlock);
         iosb->Status = static_cast<uint32_t>(status);
@@ -393,7 +393,7 @@ extern "C" NTSTATUS __attribute__((__stdcall__)) xbox_NtCreateFile(
         return status;
     }
 
-    *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path));
+    *FileHandle = register_open_file(fd, vfs_is_cdrom_path(xbox_path), linux_path, DesiredAccess);
     uintptr_t information = existed ? 1 : 2;
     if (existed && CreateDisposition == 0) information = 0;
     else if (existed && (CreateDisposition == 4 || CreateDisposition == 5)) information = 3;
@@ -521,6 +521,11 @@ extern "C" int32_t STD xbox_NtSetInformationFile(void* h, IO_STATUS_BLOCK* ios, 
     int64_t n;
     NTSTATUS status = STATUS_SUCCESS;
     if (!lookup_file_handle(h, f)) status = STATUS_INVALID_HANDLE;
+    else if (kind == 13) { // FileDispositionInformation
+        if (!info || !length) status = STATUS_INFO_LENGTH_MISMATCH;
+        else if (f.cdrom) status = STATUS_MEDIA_WRITE_PROTECTED;
+        else if (!set_file_disposition(h, *static_cast<uint8_t*>(info) != 0)) status = STATUS_ACCESS_DENIED;
+    }
     else if (kind != 14 && kind != 20) status = STATUS_INVALID_INFO_CLASS;
     else if (!info || length < sizeof(n)) status = STATUS_INFO_LENGTH_MISMATCH;
     else {

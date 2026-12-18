@@ -14,6 +14,8 @@ using namespace xbe::kernel;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::abort(); } } while (0)
 
 int main() {
+    uint32_t mode = 0;
+    CHECK(!xbox_AvSendTVEncoderOption(nullptr, 6, 0, &mode) && mode == 0x101);
     uint32_t pll = 0;
     CHECK(xbox_HalReadWritePCISpace(0, 0x60, 0x6c, &pll, 4, 0) == 4 && pll == 0x801);
     for (auto id : {8,51,52,53,57,58,99,104,112,126,127,132,193,198,205,217,222,226,238,363})

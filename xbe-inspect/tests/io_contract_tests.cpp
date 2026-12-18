@@ -1,4 +1,5 @@
 #include "../src/kernel/io.hpp"
+#include "../src/kernel/xodk.hpp"
 #include "../src/kernel/handles.hpp"
 #include "../src/kernel/vfs.hpp"
 
@@ -48,6 +49,25 @@ int main() {
         if (handle != nullptr) throw std::runtime_error("NtOpenFile returned a handle for a missing file");
 
         fs::create_directories(root / "E" / "TDATA");
+        {
+            auto journal = root / "E" / "test.db-journal";
+            std::ofstream(journal) << "temporary";
+            char path[] = "E:\\test.db-journal";
+            STRING name{sizeof(path)-1, sizeof(path), path};
+            auto attrs = object_attributes(name);
+            uint8_t remove = 1;
+            expect_status(xbox_NtOpenFile(&handle, 0x10000, &attrs, &iosb, 0, 0), 0, "open journal");
+            expect_status(xbox_NtSetInformationFile(handle, &iosb, &remove, 1, 13), 0, "disposition");
+            if (!fs::exists(journal)) throw std::runtime_error("journal removed too early");
+            expect_status(xbox_NtClose(handle), 0, "close journal");
+            if (fs::exists(journal)) throw std::runtime_error("journal survived close");
+            std::ofstream(journal) << "old";
+            expect_status(xbox_NtOpenFile(&handle, 0x10000, &attrs, &iosb, 0, 0), 0, "open old");
+            expect_status(xbox_NtSetInformationFile(handle, &iosb, &remove, 1, 13), 0, "mark old");
+            fs::rename(journal, root / "E" / "old");
+            std::ofstream(journal) << "new";
+            if (!xbox_NtClose(handle) || !fs::exists(journal)) throw std::runtime_error("replacement lost");
+        }
         std::string existing_directory_path = "E:\\TDATA";
         STRING existing_directory_name{static_cast<uint16_t>(existing_directory_path.size()),
             static_cast<uint16_t>(existing_directory_path.size()), existing_directory_path.data()};

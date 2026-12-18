@@ -41,8 +41,13 @@ void* start_thread(void* raw) {
     thread.ready.wait(false);
     // Guest TLS is addressed relative to StackBase. The native x86 call
     // stack remains the pthread stack, with its own guard and unwind chain.
-    std::vector<uint8_t> stack(std::max(args->stack_size, 4096u) + args->tls_size);
-    auto* top = stack.data() + stack.size();
+    // XODK places a four-byte self pointer immediately before 16-byte
+    // aligned TLS data. Keep StackBase - TlsData equal to the requested size.
+    const auto bytes = std::max(args->stack_size, 4096u);
+    std::vector<uint8_t> stack(bytes + args->tls_size + 15);
+    auto* first = stack.data() + bytes;
+    const auto padding = (0u - (reinterpret_cast<uintptr_t>(first) + sizeof(void*))) & 15u;
+    auto* top = first + padding + args->tls_size;
     auto* tls = args->tls_size ? top - args->tls_size : nullptr;
     if (args->tls_size >= sizeof(void*)) {
         void* data = tls + sizeof(void*);

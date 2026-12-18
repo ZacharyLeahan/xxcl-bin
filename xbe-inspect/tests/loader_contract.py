@@ -75,6 +75,7 @@ def omega_guest(root):
     data[0x1000:0x1000+len(entry)] = entry
     # Check KTHREAD.TlsData, its self pointer and a fastcall atomic increment.
     worker = call(104) + b"\x8b\x48\x28\x8d\x41\x04\x39\x01\x74\x02\x0f\x0b"
+    worker += b"\xa8\x0f\x74\x02\x0f\x0b"  # XODK requires (TlsData + 4) % 16 == 0
     worker += b"\x89\xc1" + call(53) + b"\x83\xf8\x01\x74\x02\x0f\x0b"
     worker += push(0x11440) + call(181) + b"\x85\xc0\x74\x02\x0f\x0b"
     worker += push(0x11480) + call(8) + b"\x83\xc4\x04" + call(360)

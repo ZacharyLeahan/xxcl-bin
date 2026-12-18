@@ -36,11 +36,14 @@ jobs:
           set -euo pipefail
           mkdir -p image/root/{bin,dev,proc,sys,tmp,run,lib,usr/lib} image/out
           cp xbe-inspect/build/xbe-inspect image/root/bin/xxcl
-          strip --strip-debug image/root/bin/xxcl
-          ldd image/root/bin/xxcl
-          ldd image/root/bin/xxcl | awk '/=> \// {print $3} /^\s*\// {print $1}' | while read -r lib; do
+          cp /usr/bin/gdb image/root/bin/
+          cp -a /usr/lib/python3.12 image/root/usr/lib/
+          cp --parents /lib/i386-linux-gnu/libthread_db.so.1 image/root/
+          ldd image/root/bin/{xxcl,gdb} | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}' | sort -u | while read -r lib; do
             cp -L --parents "$lib" image/root
           done
+          mkdir -p image/root/lib64
+          cp -L /lib64/ld-linux-x86-64.so.2 image/root/lib64/
           cp -L /lib/ld-linux.so.2 image/root/lib/
           cd image
           kernel=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9].*-generic$/ {print $2; exit}')

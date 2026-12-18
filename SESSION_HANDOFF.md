@@ -35,7 +35,7 @@ The draw count in this example targets the frame after the *Sega GT 2002* (PAL) 
 
 1. **Controller input.** The USB0 OHCI controller's HCCA address, IRQ1 wiring and control list are written during a real boot. Verify root-port change, device descriptors, transfer completion and input reports with standalone tests.
 2. **3D geometry.** For the attract-mode draws, trace `SET_TEXTURE_MATRIX_ENABLE`, lighting state, vertex arrays and the `ARRAY_ELEMENT16` chain (sample header `0x41BC1800`). Do not count drawing as done until geometry and camera transforms are applied.
-3. **DSP.** Continue from `P[0x174] = 0x0CC4A0` and the surrounding instructions; Never patch audio state or CPU wait flags by hand.
+3. **DSP.** Continue from `P[0x174] = 0x0CC4A0` and the surrounding instructions. Never patch audio state or CPU wait flags by hand.
 
 ## Invariants
 

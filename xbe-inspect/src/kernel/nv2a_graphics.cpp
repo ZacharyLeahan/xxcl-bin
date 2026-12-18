@@ -40,6 +40,7 @@ bool state_method(uint32_t method) {
            (method >= 0x1D78 && method <= 0x1D84) ||
            method == zeta_value || method == color_value ||
            method == rect_x || method == rect_y ||
+           method == 0x1E20 || method == 0x1E24 || // final combiner constants
            (method >= 0x1E40 && method <= 0x1E60) ||
            (method >= 0x1E68 && method <= 0x1E78) ||
            (method >= 0x1E94 && method <= 0x1EA4);

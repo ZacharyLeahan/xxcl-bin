@@ -18,6 +18,7 @@ export PATH=/bin HOME=/tmp PYTHONHOME=/usr
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
+stty -F /dev/ttyS0 -igncr icrnl
 ulimit -c 0
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy XXCL_TRACE_MEMORY=1
 set -- /bin/xxcl /hdd/E/Apps/KodiOmega/default.xbe
@@ -43,6 +44,7 @@ done
 wait $pid
 echo "GUEST_EXIT=$?"
 head -n 24 /tmp/log
+grep -E 'blocked GET|DMA JUMP|GUEST_EXIT|HalReturnToFirmware|Unable to create GUI' /tmp/log | tail -n 20
 grep -Ei 'failed|error|unsupported|assert|fatal|crash|EIP=' /tmp/log | tail -n 40
 tail -n 100 /tmp/log
 """
@@ -52,7 +54,7 @@ set pagination off
 set confirm off
 set disable-randomization off
 set debuginfod enabled off
-add-auto-load-safe-path /lib/i386-linux-gnu/libthread_db.so.1
+add-auto-load-safe-path /lib/x86_64-linux-gnu/libthread_db.so.1
 handle SIGSEGV nostop noprint pass
 handle SIGUSR2 nostop noprint pass
 define omega-pc
@@ -170,7 +172,7 @@ def main():
         if index:
             report['symbols'] = {h: resolve(index, int(h, 16)) for h in hits}
         marker = f'OMEGA_BREAK={pc:#x}' if args.break_at else 'GUEST_EXIT=0'
-        report['failures'] = [s for s in ('[CRASH]', 'Unable to create GUI',
+        report['failures'] = [s for s in ('[CRASH]', 'Unable to create GUI', 'HalReturnToFirmware(Routine:',
                               'FATAL:', '[NV2A] blocked') if s in log]
         ok = ok and marker in log.splitlines() and 'XXCL_DONE' in log and not report['failures']
     else:

@@ -40,7 +40,7 @@ jobs:
           cp -a /usr/lib/python3.12 image/root/usr/lib/
           cp -a --parents /usr/share/gdb/python image/root/
           cp -a --parents /usr/lib/x86_64-linux-gnu/gconv image/root/
-          cp --parents /lib/i386-linux-gnu/libthread_db.so.1 image/root/
+          cp --parents /lib/x86_64-linux-gnu/libthread_db.so.1 image/root/
           ldd image/root/bin/{xxcl,gdb} | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}' | sort -u | while read -r lib; do
             cp -L --parents "$lib" image/root
           done
@@ -62,4 +62,4 @@ jobs:
         with:
           name: linux-test-runtime
           path: image/out/
-          retention-days: 1
+          retention-days: 7

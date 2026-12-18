@@ -67,6 +67,8 @@ void boundaries() {
     check(f.send(0, {1}).next_get == 0, "invalid RAMHT entry");
     f.ramin[3] |= 0x80000000;
     f.setup();
+    f.write(0x1E20, {0x11223344, 0x55667788});
+    check(f.send(0x1E28, {0}).next_get == 0, "unexpected final combiner state");
     check(f.send(0x2000 | 0x1D90, {42}).next_get == 0, "binding leaked across subchannels");
     check(f.send(0x1FFC, {1}).next_get == 0, "unknown method");
     check(f.send(0x1810, {1}).next_get == 0, "unsupported draw");

@@ -73,6 +73,7 @@ extern "C" int32_t __attribute__((stdcall)) xbox_PsCreateSystemThreadEx(
     *handle = nullptr;
     auto thread = std::make_shared<ThreadObject>();
     thread->suspend_count = suspended != 0;
+    const uint32_t unique = assign_thread_id(thread->guest.data());
     auto* args = new Startup{start, context, system, thread, stack_size, tls_size};
     pthread_t id;
     if (pthread_create(&id, nullptr, start_thread, args)) {
@@ -81,7 +82,7 @@ extern "C" int32_t __attribute__((stdcall)) xbox_PsCreateSystemThreadEx(
     }
     pthread_detach(id);
     *handle = register_thread_handle(id, thread);
-    if (thread_id) *thread_id = *handle;
+    if (thread_id) *thread_id = reinterpret_cast<void*>(unique);
     thread->ready = true;
     thread->ready.notify_one();
     return 0;

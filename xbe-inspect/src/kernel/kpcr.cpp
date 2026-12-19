@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 
 namespace xbe {
 namespace kernel {
@@ -13,6 +14,13 @@ static thread_local XBOX_KPCR* current_kpcr = nullptr;
 
 void* current_thread_address() {
     return current_kpcr ? current_kpcr->CurrentThreadPtr : static_cast<void*>(&current_kpcr);
+}
+
+uint32_t assign_thread_id(uint8_t* thread) {
+    static std::atomic<uint32_t> next{4};
+    const uint32_t id = next.fetch_add(4);
+    std::memcpy(thread + unique_thread_offset, &id, sizeof(id));
+    return id;
 }
 
 uint8_t& current_irql() {
@@ -43,6 +51,7 @@ void init_xbox_kpcr() {
     static XBOX_KPCR boot_kpcr{};
     alignas(16) static uint8_t boot_thread[0x2000]{};
     alignas(16) static uint8_t stack[0x10000]{};
+    assign_thread_id(boot_thread);
     initialize_thread_kpcr(boot_kpcr, boot_thread, stack + sizeof(stack), stack, nullptr);
 }
 

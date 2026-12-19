@@ -25,6 +25,12 @@ struct XBOX_KPCR {
 
 void init_xbox_kpcr();
 void* current_thread_address();
+// ETHREAD.UniqueThread. Guest runtimes key recursive locks on it and use zero
+// for "unowned", so every thread, including the boot thread, needs its own
+// nonzero id. A shared zero id makes each such lock look already held by the
+// caller and removes all exclusion.
+constexpr uint32_t unique_thread_offset = 0x12C;
+uint32_t assign_thread_id(uint8_t* thread);
 uint8_t& current_irql();
 void initialize_thread_kpcr(XBOX_KPCR& kpcr, uint8_t* thread, uint8_t* base,
                             uint8_t* limit, uint8_t* tls);

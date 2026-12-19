@@ -150,9 +150,7 @@ void set_image_bytes(uint32_t bytes) {
     image_pages = bytes / 4096 + (bytes % 4096 != 0);
 }
 
-extern "C" int32_t STD xbox_MmQueryStatistics(uint32_t* out) {
-    record_kernel_call(181);
-    if (!out || out[0] != 36) return invalid;
+void sample_memory(uint32_t* out) {
     std::lock_guard lock(vm_mutex);
     const auto pool = pool_pages();
     const auto used = image_pages + contiguous_pages() + pool + committed_pages.size();
@@ -166,6 +164,12 @@ extern "C" int32_t STD xbox_MmQueryStatistics(uint32_t* out) {
     out[6] = pool;
     out[7] = 0;
     out[8] = image_pages;
+}
+
+extern "C" int32_t STD xbox_MmQueryStatistics(uint32_t* out) {
+    record_kernel_call(181);
+    if (!out || out[0] != 36) return invalid;
+    sample_memory(out);
     if (std::getenv("XXCL_TRACE_MEMORY"))
         std::fprintf(stderr, "[RAM] available_pages=%u vm_bytes=%u reserved=%u pool_pages=%u image_pages=%u\n",
                      out[2], out[3], out[4], out[6], out[8]);

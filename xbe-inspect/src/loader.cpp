@@ -38,6 +38,33 @@ static void print_hex(uintptr_t val) {
     if (write(STDERR_FILENO, buf, pos) < 0) return;
 }
 
+// Fatal path only. Let Linux validate each source range. A bad ESP/EBP
+// must not cause a nested fault while reporting the original failure.
+static void print_stack(uintptr_t sp, uintptr_t bp) {
+    int fd[2];
+    if (pipe(fd) != 0) return;
+    auto sample = [&](uintptr_t address, uintptr_t* words, size_t count) {
+        const auto bytes = static_cast<ssize_t>(count * sizeof(uintptr_t));
+        return address >= sp && address - sp < 1024 * 1024 &&
+               write(fd[1], reinterpret_cast<const void*>(address), bytes) == bytes &&
+               read(fd[0], words, bytes) == bytes;
+    };
+    uintptr_t words[8];
+    if (sample(sp, words, 8)) {
+        for (auto value : words) {
+            print_str("STACK="); print_hex(value);
+        }
+        for (int n = 0; n < 16 && !(bp & 3); ++n) {
+            if (!sample(bp, words, 2) || !words[1]) break;
+            print_str("EBP_RETURN="); print_hex(words[1]);
+            if (words[0] <= bp) break;
+            bp = words[0];
+        }
+    }
+    close(fd[0]);
+    close(fd[1]);
+}
+
 static void sigsegv_handler(int, siginfo_t* info, void* raw) {
     auto* context = static_cast<ucontext_t*>(raw);
     auto& regs = context->uc_mcontext.gregs;
@@ -97,6 +124,9 @@ static void sigsegv_handler(int, siginfo_t* info, void* raw) {
     print_str("EDX="); print_hex(regs[REG_EDX]);
     print_str("ESI="); print_hex(regs[REG_ESI]);
     print_str("EDI="); print_hex(regs[REG_EDI]);
+    print_str("EBP="); print_hex(regs[REG_EBP]);
+    print_str("EFLAGS="); print_hex(regs[REG_EFL]);
+    print_stack(regs[REG_ESP], regs[REG_EBP]);
     _exit(1);
 }
 

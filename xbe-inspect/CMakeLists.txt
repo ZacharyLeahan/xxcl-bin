@@ -82,6 +82,7 @@ if(BUILD_TESTING)
     endif()
     if(Python3_Interpreter_FOUND)
         add_test(NAME symbol_map COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/symbol_test.py)
+        add_test(NAME line_map COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/lines_test.py)
         add_test(NAME live_input COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/live_test.py)
         add_test(NAME first_frame
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/first_frame.py

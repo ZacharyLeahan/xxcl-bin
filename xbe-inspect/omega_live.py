@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 
+from omega_lines import lines
 from omega_vm import GDB, overlay, runtime
 from omega_probe import stage
 from symbolize import symbols, resolve
@@ -22,6 +23,35 @@ set style enabled off
 set width 0
 set print thread-events off
 handle SIGTRAP nostop noprint pass
+define omega-step
+    set scheduler-locking on
+    handle SIGTRAP stop print nopass
+    stepi
+    handle SIGTRAP nostop noprint pass
+    set scheduler-locking off
+end
+set $omega_armed = 0
+define omega-arm
+    set scheduler-locking on
+    handle SIGTRAP stop print nopass
+    set $omega_armed = 1
+    handle SIGSEGV stop print pass
+end
+define omega-disarm
+    set scheduler-locking off
+    handle SIGTRAP nostop noprint pass
+    set $omega_armed = 0
+    handle SIGSEGV nostop noprint pass
+end
+define hook-stop
+    if $omega_armed && $_thread != 0 && $_siginfo.si_signo == 11
+        printf "FAULT EIP=0x%x address=%p\n", $pc, $_siginfo._sifields._sigfault.si_addr
+        bt 16
+        info threads
+        omega-pc
+        x/16wx $esp
+    end
+end
 define resume
     handle SIGTRAP stop print nopass
     detach
@@ -56,8 +86,33 @@ setsid -c sh /tmp/live-console "$pid"
 exec </dev/ttyS0 >/dev/ttyS0 2>&1
 wait $pid
 echo "XXCL_EXIT=$?"
-tail -n 35 /tmp/errors
+tail -n 64 /tmp/errors
 """
+
+def terminal_fault(out, index, rows):
+    """Decode only the fatal loader path. Routine MMIO stops are not crashes."""
+    log = out / 'console.log'
+    if not log.exists():
+        return
+    _, marker, tail = log.read_text(errors='replace').rpartition('[CRASH] SIGSEGV address=')
+    if not marker:
+        return
+    def values(name):
+        return [int(x, 16) for x in re.findall(r'^' + name + r'=(0x[0-9a-fA-F]+)$', tail, re.M)]
+    def frame(pc):
+        return dict(pc=hex(pc), symbol=resolve(index, pc), line=rows.get(pc))
+    if not values('EIP'):
+        return
+    pc = values('EIP')[0]
+    stack = values('STACK')
+    report = dict(address=tail.splitlines()[0], fault=frame(pc),
+                  frame_pointer_candidates=[frame(v) for v in values('EBP_RETURN')],
+                  stack=[hex(v) for v in stack])
+    # Beta 2 forward REP MOVSL has saved EBP, EBX, EDI, ESI before the return address.
+    if pc == 0x9dba36 and resolve(index, pc).startswith('_memmove+0x66 ') and len(stack) == 8:
+        report['copy'] = dict(caller_return=frame(stack[4]), destination=hex(stack[5]),
+                              source=hex(stack[6]), length=stack[7])
+    (out/'terminal-fault.json').write_text(json.dumps(report, indent=2))
 
 
 def bindings(index):
@@ -76,13 +131,22 @@ def prepare(args):
     root, sums = runtime(args.runtime)
     out = args.out.resolve()
     report = stage(args.zip, args.sha256, out)
+    if report['missing']:
+        raise ValueError(f"Missing guest imports: {report['missing']}")
     hdd = out/'hdd'
     image = (hdd/'E/Apps/KodiOmega/default.xbe').read_bytes()
     index = symbols(image, args.pe.read_bytes(), args.map)
+    args.rows = {}
+    for obj, source in args.lines:
+        args.rows.update(lines(obj, source, image, index))
     binding = ','.join(f'{pc:x}' for pc in bindings(index))
     report.update(runtime=sums, live_input=binding)
     (out/'session.json').write_text(json.dumps(report, indent=2))
     command = LIVE.replace('@BINDING@', binding)
+    if args.memory_samples:
+        command = 'export XXCL_LIVE_MEMORY=1\n' + command
+    if args.calibrate_clock:
+        command = 'export XXCL_LIVE_PLL=1\n' + command
     extra = overlay(hdd, command, 0, DEBUG)
     (out/'initrd').write_bytes(root + bytes(-len(root) % 4) + extra)
     qemu = args.qemu.resolve()
@@ -143,13 +207,33 @@ def stream(proc, out, events):
     events.put(None)
 
 
-def arguments():
+def arguments(exercise=False):
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--calibrate-clock', action='store_true',
+                   help='Experimental northbridge clock derived from the VM TSC')
+    p.add_argument('--memory-samples', action='store_true',
+                   help='Periodically report XXCL memory estimates during live input polling')
+    if exercise:
+        p.add_argument('--cycles', type=int, default=1)
+        p.add_argument('--read-watch', action='store_true')
+        p.add_argument('--window', action='store_true')
+        p.add_argument('--idle-wake', action='store_true',
+                       help='Wait for visible dimming and verify the first Down only wakes Home')
+        p.add_argument('--browse', action='store_true',
+                       help='Exercise Photos and Watch dialogs with synthetic input')
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument('--navigation-only', action='store_true',
+                          help='End after the last return to Play without injecting a fault')
+        mode.add_argument('--terminal-test', action='store_true',
+                          help='Detach before the deliberate key fault to test loader reporting')
+        mode.add_argument('--copy-test', action='store_true',
+                          help='Test detached fault reporting during a disposable Beta 2 copy')
     p.add_argument('zip', type=Path)
     p.add_argument('sha256')
     p.add_argument('out', type=Path)
     for k in ('runtime', 'qemu', 'pe', 'map'):
         p.add_argument('--'+k, type=Path, required=True)
+    p.add_argument('--lines', action='append', nargs=2, default=[], metavar=('OBJECT', 'SOURCE'))
     return p.parse_args()
 
 
@@ -187,8 +271,11 @@ class Controller:
         owner = ctypes.c_ulong()
         self.user.GetWindowThreadProcessId(self.user.GetForegroundWindow(), ctypes.byref(owner))
         active = enabled and owner.value == pid
-        if active:
-            held.update(key for vk, key in KEYS.items() if self.user.GetAsyncKeyState(vk) & 0x8001)
+        keyboard = {key for vk, key in KEYS.items()
+                    if active and self.user.GetAsyncKeyState(vk) & 0x8001}
+        self.sources = {key: ('both' if key in held and key in keyboard else
+                              'XInput' if key in held else 'keyboard') for key in held | keyboard}
+        held.update(keyboard)
         fresh = []
         for key in sorted(held):
             if not active or not self.active:
@@ -239,6 +326,10 @@ def panel(args, cmd, index):
     partial = ''
     last_frame = ''
     slot = -1
+    def record_input(event, **details):
+        with (args.out/'input.jsonl').open('a', encoding='utf-8') as log:
+            log.write(json.dumps(dict(time=time.monotonic(), event=event,
+                                      slot=control.slot, **details)) + '\n')
     last_update = time.monotonic()
 
     def output(text):
@@ -278,6 +369,18 @@ def panel(args, cmd, index):
         if not command:
             return
         action, _, param = command.partition(' ')
+        if action in ('line', 'break-line'):
+            found = [a for a, (file, n, _) in args.rows.items() if param == f'{file}:{n}']
+            for a in sorted(found):
+                output(f'{a:#x} {args.rows[a][2]}\n')
+            if not found:
+                output('No verified line for ' + param + '\n')
+                return
+            if action == 'line':
+                return
+            command = f'break *{min(found):#x}'
+        if command in ('si', 'stepi'):
+            command = 'omega-step'
         if action == 'resolve':
             try:
                 output(resolve(index, int(param, 0)) + '\n')
@@ -322,7 +425,7 @@ def panel(args, cmd, index):
     for label, callback in [('Pause / attach', pause), ('Registers', lambda: issue('omega-pc')),
                             ('Threads', lambda: issue('info threads')), ('Resume / detach', lambda: issue('resume')),
                             ('Next key', next_key),
-                            ('Interrupt', lambda: send('\x03') if mode == 'debug' else None)]:
+                            ('Step', lambda: issue('omega-step')), ('Interrupt', lambda: send('\x03') if mode == 'debug' else None)]:
         ttk.Button(bar, text=label, command=callback).pack(side='left', padx=2)
 
 
@@ -345,10 +448,16 @@ def panel(args, cmd, index):
             status.set('GDB    ' + last_frame)
             root.lift()
             line.focus_set()
-        for address in re.findall(r'0x[0-9a-fA-F]{5,8}\b', text) if 'in ??' in text or text.startswith(('EIP=', 'eip ')) else ():
+        for address in re.findall(r'0x[0-9a-fA-F]{5,8}\b', text) if 'in ??' in text or 'EIP=' in text or text.startswith(('eip ', '=> ')) else ():
             name = resolve(index, int(address, 16))
             if name != 'outside mapped guest symbols':
-                output('  ' + address + '  ' + name + '\n')
+                row = args.rows.get(int(address,16))
+                if row:
+                    name += f' ~ {row[0]}:{row[1]} {row[2]}'
+                resolved = '  ' + address + '  ' + name + '\n'
+                output(resolved)
+                with (args.out/'symbols.log').open('a', encoding='utf-8') as log_file:
+                    log_file.write(resolved)
         output(text + '\n')
 
     def tick():
@@ -359,8 +468,10 @@ def panel(args, cmd, index):
             except queue.Empty:
                 break
             if chunk is None:
+                terminal_fault(args.out, index, args.rows)
                 mode = 'closed'
-                status.set('VM closed    ' + last_frame)
+                status.set(('Fatal guest fault · terminal-fault.json    ' if
+                            (args.out/'terminal-fault.json').exists() else 'VM closed    ') + last_frame)
                 output(partial + '\nLog saved to ' + str(args.out/'console.log') + '\n')
                 return
             partial += chunk.replace('\r','')
@@ -372,7 +483,10 @@ def panel(args, cmd, index):
                 partial = ''
         if mode == 'play' and time.monotonic() - last_update > 9:
             status.set('Waiting for frames    ' + last_frame)
-        for key in control.poll(proc.pid, mode in ('play', 'debug')):
+        keys = control.poll(proc.pid, mode in ('play', 'debug'))
+        if slot != control.slot:
+            record_input('slot', previous=slot)
+        for key in keys:
             if key == '!':
                 if mode == 'play':
                     pause()
@@ -381,6 +495,7 @@ def panel(args, cmd, index):
             else:
                 try:
                     pad.write(key.encode('ascii'))
+                    record_input('sent', key=key, source=control.sources[key])
                 except OSError:
                     status.set('Controller pipe closed')
         if slot != control.slot:

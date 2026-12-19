@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <chrono>
+#include <thread>
 
 namespace xbe {
 namespace kernel {
@@ -78,6 +80,38 @@ static void init_nv2a_pci_space() {
     printf("[PCI] NV2A PCI Configuration Space basariyla ilklendirildi.\n");
 }
 
+// XODK reads RDTSC directly. In TCG its frequency can differ from the
+// nominal Xbox processor frequency. Only adjust the advertised PLL for
+// explicit live timing experiments, retaining the ordinary retail model.
+static uint32_t live_pll() {
+    constexpr uint32_t retail = (8u << 8) | 1u;
+    using namespace std::chrono;
+    const auto start = steady_clock::now();
+    const auto before = __builtin_ia32_rdtsc();
+    std::this_thread::sleep_for(milliseconds(100));
+    const auto after = __builtin_ia32_rdtsc();
+    const double elapsed = duration<double>(steady_clock::now() - start).count();
+    if (elapsed <= 0 || after <= before) return retail;
+    const double hz = (after - before) / elapsed;
+    if (hz < 100000000 || hz > 10000000000.) return retail;
+    constexpr double unit = 16666666.666 * 5.5;
+    double error = hz;
+    uint32_t best = retail;
+    for (unsigned d = 1; d <= 255; ++d) {
+        const unsigned m = static_cast<unsigned>(hz * d / unit + 0.5);
+        if (!m || m > 255) continue;
+        const double delta = unit * m / d - hz;
+        const double distance = delta < 0 ? -delta : delta;
+        if (distance < error) {
+            error = distance;
+            best = (m << 8) | d;
+        }
+    }
+    dprintf(3, "CLOCK measured=%.0f advertised=%.0f pll=%u\n",
+            hz, unit * (best >> 8) / (best & 255), best);
+    return best;
+}
+
 extern "C" uint32_t __attribute__((__stdcall__)) xbox_HalReadWritePCISpace(
     uint32_t BusNumber,
     uint32_t SlotNumber,
@@ -92,7 +126,8 @@ extern "C" uint32_t __attribute__((__stdcall__)) xbox_HalReadWritePCISpace(
     // the 133.33 MHz front-side bus from a 16.67 MHz crystal times eight.
     if (BusNumber == 0 && SlotNumber == 0x60 && RegisterNumber == 0x6c &&
         Length == 4 && !WritePCISpace) {
-        const uint32_t pll = (8u << 8) | 1u;
+        static const uint32_t pll = std::getenv("XXCL_OMEGA_LIVE") && std::getenv("XXCL_LIVE_PLL")
+            ? live_pll() : (8u << 8) | 1u;
         std::memcpy(Buffer, &pll, sizeof(pll));
         return sizeof(pll);
     }

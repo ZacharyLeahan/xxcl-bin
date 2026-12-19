@@ -49,6 +49,7 @@ extern "C" int32_t STD xbox_NtQueryFullAttributesFile(OBJECT_ATTRIBUTES*, void*)
 uint32_t pool_pages();
 uint32_t contiguous_pages();
 void set_image_bytes(uint32_t);
+void sample_memory(uint32_t* out);
 extern "C" void STD xbox_XcSHAInit(uint8_t* bytes);
 extern "C" void STD xbox_XcSHAUpdate(uint8_t* bytes, const uint8_t* data, uint32_t length);
 extern "C" void STD xbox_XcSHAFinal(uint8_t* bytes, uint8_t* digest);

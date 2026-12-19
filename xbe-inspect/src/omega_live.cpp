@@ -1,5 +1,7 @@
 // Optional Kodi Windows VM front end. No guest files are rewritten.
 #include "omega_live.hpp"
+#include "kernel/xodk.hpp"
+#include <chrono>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +19,27 @@ uint32_t* screen;
 
 // Read one edge per Kodi event pump. The host generates navigation repeats.
 extern "C" bool __attribute__((thiscall,noinline)) omega_next_key(void*, float, void* key) {
+    // Sample from the input pump outside renderer locks. Do not change the
+    // last recorded guest kernel ordinal for a diagnostic observation.
+    static const bool trace = std::getenv("XXCL_LIVE_MEMORY") != nullptr;
+    if (trace) {
+        using namespace std::chrono;
+        static auto start = steady_clock::now();
+        static const auto initial_tsc = __builtin_ia32_rdtsc();
+        static auto next = start;
+        const auto now = steady_clock::now();
+        if (now >= next) {
+            next = now + seconds(2);
+            uint32_t stats[9]{};
+            kernel::sample_memory(stats);
+            dprintf(3, "TSC ms=%lld cycles=%llu\n",
+                    static_cast<long long>(duration_cast<milliseconds>(now-start).count()),
+                    static_cast<unsigned long long>(__builtin_ia32_rdtsc()-initial_tsc));
+            dprintf(3, "MEM ms=%lld free=%u committed=%u reserved=%u pool_pages=%u image_pages=%u\n",
+                    static_cast<long long>(duration_cast<milliseconds>(now-start).count()),
+                    stats[2]*4096, stats[3], stats[4], stats[6], stats[8]);
+        }
+    }
     char input = 0;
     if (read(pad, &input, 1) != 1) return false;
     constexpr char codes[] = "abxykwudlrsp";

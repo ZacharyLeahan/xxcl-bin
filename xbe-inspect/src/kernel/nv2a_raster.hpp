@@ -11,6 +11,7 @@ struct Nv2aRasterState {
     uint32_t alpha_function, alpha_reference;
     uint32_t depth_function;
     bool depth_write, blend;
+    uint32_t add_rgb = 0;
 };
 
 // Pretransformed XYZW, packed diffuse, optional specular, normalized UV.

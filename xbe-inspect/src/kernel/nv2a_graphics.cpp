@@ -424,8 +424,15 @@ Nv2aResult Nv2aGraphics::draw(const Nv2aMemory& memory) {
             depth = image(reg(dma_zeta), reg(zeta_offset), reg(pitch) >> 16, target.width, target.height, true);
             if (depth.pixels.empty()) return Nv2aResult::unmapped;
         }
+        // Two unique-factor stages. First modulate texture 0 by diffuse.
+        // Then sum spare0 * 1 and stage 1 constant 0 * 1 into spare0.
+        // Ignore stale factor data when another combiner is selected.
+        const bool add_constant = reg(0x1E60) == 0x11102 &&
+            reg(0xAC0) == 0x08040000 && reg(0xAC4) == 0x0C200120 &&
+            reg(0x1E40) == 0xC00 && reg(0x1E44) == 0xC00;
         const Nv2aRasterState state{target, depth, mask, reg(0x300) ? reg(0x33C) : 0x207,
-                                    reg(0x340) & 255, reg(0x354), reg(0x35C) != 0, blend};
+                                    reg(0x340) & 255, reg(0x354), reg(0x35C) != 0, blend,
+                                    add_constant ? reg(0xA64) & 0xFFFFFF : 0};
         std::vector<uint32_t> packed;
         if (rgba) {
             // XODK immediate mode emits XYZW, RGBA and STRQ as floats.

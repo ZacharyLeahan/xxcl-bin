@@ -67,10 +67,14 @@ def stage(archive, expected, out):
                 raise ValueError('Title file verification failed')
             count += 1
     image = (title/'default.xbe').read_bytes()
+    executable_hash = hashlib.sha256(image).hexdigest()
+    if (digest == '3bd0af54d89f998c284ef93240b340921ddae53969406f6cc802fa99dc877cf7'
+            and executable_hash != '7017955ec2968eeeac58a9fdd088f105a23647f57270fd12aa6a83ab91ce1b5e'):
+        raise ValueError('Beta 2 executable checksum mismatch')
     imports = retail_imports(image)
     exports = (ROOT/'src/kernel/exports.cpp').read_text()
     registered = set(map(int, re.findall(r'^\s*\{(\d+),', exports, re.M)))
-    return dict(archive_sha256=digest, xbe_sha256=hashlib.sha256(image).hexdigest(),
+    return dict(archive_sha256=digest, xbe_sha256=executable_hash,
                 files_verified=count, imports=len(imports),
                 missing=sorted(set(imports)-registered), executed=False)
 

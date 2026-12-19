@@ -112,3 +112,23 @@ This checks the base, entry point and raw .text bytes against the PE. It reports
 - File information writes support position and EOF. C, D and E use the virtual filesystem. The HDD option identifies the test title as E:\Apps\KodiOmega\default.xbe.
 - The timing and synchronization model lacks alertable APC delivery. Formatted output uses host libc. SHA-1 uses an inline OpenSSL state, and HMAC takes up to 64 key bytes.
 - Real Kodi boot, game launch, controller input, frame parity and media playback require independent verification. Keep xemu and physical hardware as references.
+
+## Windows debugging and controlled faults
+
+Run the same command as omega_live.py with optional repeated `--lines OBJECT SOURCE` arguments. Use trusted i386 Clang CodeView objects compiled with the same optimized flags plus `-gline-tables-only -gcodeview`. This does not require relinking. The line reader checks the source MD5 in the object and matches the function name and non-relocation code bytes against the staged XBE. It skips unsupported fixups. The result is an estimate for matching instruction addresses. Relocations, optimized code, inlining and local variables cannot be reconstructed fully.
+
+- Use `line InputManager.cpp:132` to list addresses. `break-line InputManager.cpp:132` sets the first matching address. Use `break *0xADDRESS` for a specific instruction. GDB output is saved privately in console.log, with recognized symbol and line annotations in symbols.log.
+- On an ordinary guest instruction use **Step** or `omega-step`. This locks scheduling while GDB owns SIGTRAP, then restores XXCL trap handling. Avoid stepping through MMIO writes, which need XXCL single-step traps. Inspect the stack with `x/16wx $esp`, `bt 16`, `info threads` or `omega-threads`.
+- At an isolated guest breakpoint use `omega-arm` to lock scheduling and catch SIGSEGV on the selected thread. GDB prints fault context, guest backtrace, threads, instructions and stack memory automatically. `omega-disarm` restores scheduling and normal XXCL signal processing. Do not leave this on for regular operation. Other threads cannot make progress and normal MMIO or privileged instructions can stop execution.
+- For a destructive test in a fresh disposable VM, substitute `omega_exercise.py` for `omega_live.py` with the same arguments, a fresh output folder and Pillow. This is specific to the tested Omega Beta 2 prologue and ABI. It uses synthetic pad presses and verifies the menu highlight, saves three VGA frames, breaks in OnKey, reads threads and memory, steps two instructions, then deliberately clears the key reference in guest RAM. With the input sidecar it first stops at the faulting source line. A passing test requires the expected invalid read at address 4, OnKey+0x12, and the Process caller. Inspect fault.json and console.log. No modified XBE is written.
+
+### Repeatable navigation and fault evidence
+
+Always use a new output directory. The Windows exercise works on the disposable guest. Choose a test explicitly.
+
+- Use --navigation-only --cycles 3 for repeated Play / Watch checks. The bounded test stops the VM after capture. It does not exercise a clean application exit.
+- Add --browse for the Photos and Watch browsers, or --idle-wake to wait for dimming before navigation. The first Down must wake Play. Use --memory-samples for input-pump snapshots of the estimated guest memory budget. Polling stops if that thread is blocked.
+- Use --read-watch with the verified InputManager lines for the controlled key read test. --terminal-test detaches GDB immediately before the key fault. --copy-test checks the Beta 2 forward copy return slot and arguments against GDB before deliberately clearing ESI. Without a mode the historical exercise injects the key fault.
+- A fatal SIGSEGV with the new runtime produces terminal-fault.json. Candidate frame-pointer returns can omit optimized frames. For the matched forward copy only, the caller and original arguments come from the saved stack words at ESP+16 through ESP+28. Keep logs private.
+- Use --calibrate-clock on the live VM for an experimental TSC-based northbridge frequency. Compare the logged frequency and elapsed time against a control without that flag. This affects XODK performance-counter conversion and does not emulate every Xbox clock.
+- The Windows launcher records XInput slot transitions and sends in input.jsonl. Source "both" is ambiguous. Confirm the effect in the guest window. The live bridge does not exercise the Xbox USB stack.
